@@ -26,7 +26,7 @@ var LIVE_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/tel9980/signal-data@main/out/',
   'https://gcore.jsdelivr.net/gh/tel9980/signal-data@main/out/'
 ];
-var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json' };
+var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json' };
 // 盘中快照（交易日每 10 分钟刷新，独立分支，只含现价与指数，2 分钟缓存）
 var INTRADAY_MIRRORS = [
   'https://ag.1211.cc.cd/intraday/',
@@ -154,6 +154,10 @@ function load(name) {               // 同一个文件只取一次；失败返�
     } else if (name === 'tags.json') {     // 标签：自建量价标签实时叠加到冻结的事件标签上，同名以自建为准
       DATA[name] = Promise.all([DATA[name], loadLive('quant-tags.json')]).then(function (r) {
         return mergedTags(r[0]);
+      });
+    } else if (name === 'seats.json') {   // 龙虎榜席位：自建东财重算版实时覆盖；取不到用本地冻结留档
+      DATA[name] = Promise.all([DATA[name], loadLive('seats.json')]).then(function (r) {
+        return (r[1] && r[1].seats && r[1].seats.length) ? r[1] : r[0];
       });
     } else if (name === 'market.json') {   // 指数/摘要/涨跌家数：自建 indices+stats 实时重算；行业/外盘无源，标注留档
       DATA[name] = Promise.all([
@@ -617,8 +621,9 @@ function drawSeats() {
   load('seats.json').then(function (D) {
     if (!D) { $('seats-meta').textContent = '席位数据暂不可用'; return; }
     var A = D.seats;
-    $('seats-upd').textContent = '更新于 ' + D.updated + FROZEN_NOTE;
-    $('seats-sub').textContent = '看的是统计倾向，不是预测：龙虎榜只告诉你昨天谁买了。一个席位背后可能好几拨人，也可能换了人。统计区间最近 ' + D.days + ' 天。';
+    var live = !!(D._source && D._source.indexOf('东方财富') >= 0);
+    $('seats-upd').textContent = '更新于 ' + D.updated + (live ? ' · 东财重算' : FROZEN_NOTE);
+    $('seats-sub').textContent = '看的是统计倾向，不是预测：龙虎榜只告诉你昨天谁买了。一个席位背后可能好几拨人，也可能换了人。统计区间最近 ' + D.days + ' 天。' + (live ? '（数据源：东方财富公开龙虎榜，后验收益按前复权涨跌计算，与原站去重口径不同；不构成投资建议。）' : '');
     // 四个汇总数：按"有后续涨跌统计的买入笔数"加权
     $('seats-tiles').innerHTML = [['全部', '全部席位'], ['营业部', '营业部'], ['机构专用', '机构专用'], ['北向', '北向']].map(function (x) {
       var r = A.filter(function (s) { return (x[0] === '全部' || s.type === x[0]) && s.n_perf; });

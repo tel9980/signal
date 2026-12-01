@@ -32,8 +32,8 @@ jobs:
           set -euo pipefail
           BASE="https://raw.githubusercontent.com/tel9980/signal-data/main/out"
           changed=0
-          # 台账：前端三个远程源超时时会读 data/ledger.json，必须存在且较新
-          for name in ledger.json; do
+          # 前端三个远程源超时时会读本地 data/，这两份必须存在且较新
+          for name in ledger.json seats.json; do
             if curl -fsSL --max-time 30 "$BASE/$name" -o "/tmp/$name" 2>/dev/null; then
               if python3 -c "import json,sys; json.load(open('/tmp/$name'))" 2>/dev/null; then
                 if ! cmp -s "/tmp/$name" "data/$name" 2>/dev/null; then
@@ -53,7 +53,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/ledger.json
+          git add data/ledger.json data/seats.json
           MSG="chore: 同步自建兜底数据 $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           # 滚动提交：连续同步只保留一条，避免仓库无限膨胀
           if git log -1 --pretty=%s | grep -q '^chore: 同步自建兜底数据'; then
