@@ -34,7 +34,7 @@ jobs:
           changed=0
           # 前端三个远程源超时时会读本地 data/，这两份必须存在且较新
           # 排雷底稿按代码末位分 10 片（risk0..risk9），研究榜 1 份
-          FILES="ledger.json seats.json pool.json events.json research.json"
+          FILES="ledger.json seats.json pool.json events.json research.json boards.json"
           for i in 0 1 2 3 4 5 6 7 8 9; do FILES="$FILES risk$i.json"; done
           for name in $FILES; do
             if curl -fsSL --max-time 30 "$BASE/$name" -o "/tmp/$name" 2>/dev/null; then
@@ -56,7 +56,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/ledger.json data/seats.json data/pool.json data/events.json data/research.json \
+          git add data/ledger.json data/seats.json data/pool.json data/events.json data/research.json data/boards.json \
                   data/risk0.json data/risk1.json data/risk2.json data/risk3.json data/risk4.json \
                   data/risk5.json data/risk6.json data/risk7.json data/risk8.json data/risk9.json
           MSG="chore: 同步自建兜底数据 $(date -u +%Y-%m-%dT%H:%M:%SZ)"

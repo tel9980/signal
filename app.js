@@ -26,7 +26,7 @@ var LIVE_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/tel9980/signal-data@main/out/',
   'https://gcore.jsdelivr.net/gh/tel9980/signal-data@main/out/'
 ];
-var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json' };
+var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json', 'boards.json': 'boards.json' };
 // 排雷底稿按代码末位分 10 片，自建管线每天重算（东方财富财报 + 中登质押）
 for (var _ri = 0; _ri < 10; _ri++) LIVE_FILES['risk' + _ri + '.json'] = 'risk' + _ri + '.json';
 // 盘中快照（交易日每 10 分钟刷新，独立分支，只含现价与指数，2 分钟缓存）
@@ -173,6 +173,10 @@ function load(name) {               // 同一个文件只取一次；失败返�
       DATA[name] = Promise.all([DATA[name], loadLive('research.json')]).then(function (r) {
         return (r[1] && r[1].items && r[1].items.length) ? r[1] : r[0];
       });
+    } else if (name === 'boards.json') {   // 东财板块成分：自建导出，本地没有留档，取不到就是没有
+      DATA[name] = Promise.all([DATA[name], loadLive('boards.json')]).then(function (r) {
+        return (r[1] && r[1].boards && r[1].boards.length) ? r[1] : r[0];
+      });
     } else if (/^risk\d\.json$/.test(name)) {   // 排雷底稿：自建东财财报+质押重算版覆盖；取不到用本地冻结留档
       DATA[name] = Promise.all([DATA[name], loadLive(name)]).then(function (r) {
         return (r[1] && r[1].stocks && Object.keys(r[1].stocks).length) ? r[1] : r[0];
@@ -270,7 +274,7 @@ function route() {
   if (page === 'seats') drawSeats();
   if (page === 'tag') drawTag(arg);
   if (page === 'research') drawResearch();
-  if (page === 'theme') drawTheme(arg);
+  if (page === 'theme') { drawTheme(arg); drawBoards(); }
   if (page === 'ledger') drawLedger();
   if (page === 'health') drawHealth();
   if (page === 'stock' && arg && !/^\d{6}$/.test(arg)) arg = '';   // 地址栏来的代码只认 6 位数字，防注入
@@ -862,6 +866,79 @@ function drawTheme(name) {
   });
 }
 
+// ---------- 东财板块（自建重算） ----------
+// 成分来自东方财富 F10 板块数据（signal-data 的 export_boards.py 每天导出），涨跌用本仓库行情自己算。
+// 接口不区分行业/概念/地域，这里也不猜，只给「谁属于它、成分股当天平均涨跌多少」这类客观数字。
+var BD = { sort: '涨', limit: 40, map: null, src: null };
+var BD_SORT = { '涨': '排序：当日平均涨幅（高→低）', '跌': '排序：当日平均跌幅（低→高）', '家数': '排序：成分股家数（多→少）' };
+function boardsIndex(B) {                 // 板块表 → 股票代码到板块的反查，同一份数据只建一次
+  if (BD.src !== B) {
+    var m = {};
+    (B.boards || []).forEach(function (b) {
+      (b.codes || []).forEach(function (c) { (m[c] || (m[c] = [])).push({ name: b.name, n: b.n }); });
+    });
+    BD.map = m; BD.src = B;
+  }
+  return BD.map;
+}
+function boardStats(B, px) {              // 每个板块的上涨/下跌家数、简单平均涨跌、领涨前 3 只
+  return (B.boards || []).map(function (b) {
+    var up = 0, dn = 0, sum = 0, n = 0, best = [];
+    (b.codes || []).forEach(function (c) {
+      var q = px[c];
+      if (!q || typeof q[1] !== 'number') return;
+      n++; sum += q[1];
+      if (q[1] > 0) up++; else if (q[1] < 0) dn++;
+      best.push([c, q[1]]);
+    });
+    best.sort(function (a, c) { return c[1] - a[1]; });
+    return { name: b.name, n: b.n, have: n, avg: n ? sum / n : null, up: up, dn: dn, best: best };
+  }).filter(function (r) { return r.have >= 3; });   // 有行情的成分股少于 3 只，平均涨跌没有意义
+}
+function drawBoards() {
+  var box = $('boards-list');
+  if (!box) return;
+  load('boards.json').then(function (B) {
+    var card = $('boards-card');
+    if (!B || !B.boards || !B.boards.length) { if (card) card.style.display = 'none'; return; }
+    if (card) card.style.display = '';
+    boardsIndex(B);
+    var cov = B.coverage || {};
+    $('boards-upd').textContent = '成分 ' + (B.updated || '') + ' · 自建重算';
+    Promise.all([load('px.json'), load('names.json')]).then(function (r) {
+      var px = (r[0] && r[0].px) || {}, NM = r[1] || {};
+      var rows = boardStats(B, px);
+      rows.sort(BD.sort === '家数' ? function (a, b) { return b.n - a.n; }
+        : BD.sort === '跌' ? function (a, b) { return (a.avg == null ? 9e9 : a.avg) - (b.avg == null ? 9e9 : b.avg); }
+          : function (a, b) { return (b.avg == null ? -9e9 : b.avg) - (a.avg == null ? -9e9 : a.avg); });
+      var covTxt = cov.expected
+        ? '（接口分页上限内取到 ' + (cov.rows / cov.expected * 100).toFixed(1) + '%，' + (cov.stocks || 0) + ' 只票）'
+        : (cov.stocks ? '（' + cov.stocks + ' 只票）' : '');
+      $('boards-meta').innerHTML = '共 <strong>' + rows.length + '</strong> 个板块' + covTxt +
+        ' · 涨跌＝成分股当日<strong>简单平均</strong>，不加权 · ' + BD_SORT[BD.sort];
+      $('boards-chips').innerHTML = Object.keys(BD_SORT).map(function (k) {
+        return '<button type="button" class="chip' + (BD.sort === k ? ' on' : '') + '" data-bd="' + esc(k) + '">按' + esc(k) + '</button>';
+      }).join('');
+      $('boards-chips').querySelectorAll('[data-bd]').forEach(function (b) {
+        b.onclick = function () { BD.sort = b.getAttribute('data-bd'); BD.limit = 40; drawBoards(); };
+      });
+      box.innerHTML = rows.slice(0, BD.limit).map(function (r) {
+        var lead = r.best.slice(0, 3).map(function (x) {
+          return stockLink(x[0], NM[x[0]] || x[0]) + ' <span class="num ' + tone(x[1]) + '" style="font-size:0.8rem;">' + pct(x[1]) + '</span>';
+        }).join('　');
+        return '<div class="card" style="padding:10px 12px; margin-bottom:8px;">' +
+          '<div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">' +
+          '<strong style="font-size:0.95rem;">' + esc(r.name) + '</strong>' +
+          '<span class="sec-meta">' + r.n + ' 只</span>' +
+          '<span class="num ' + tone(r.avg) + '" style="font-weight:700;">' + (r.avg == null ? '—' : pct(r.avg)) + '</span>' +
+          '<span class="sec-meta">涨 ' + r.up + ' / 跌 ' + r.dn + '</span>' +
+          '</div><div style="margin-top:6px; font-size:0.84rem;">领涨：' + lead + '</div></div>';
+      }).join('');
+      more('boards-more', rows.length - BD.limit, function () { BD.limit += 40; drawBoards(); });
+    });
+  });
+}
+
 // ---------- 研究台账 ----------
 var LG = { res: '全部', sort: '进入日期' };
 var LG_SORT = { '进入日期': function (a, b) { return b.found.localeCompare(a.found); }, '到期日': function (a, b) { return a.due.localeCompare(b.due); } };
@@ -1136,6 +1213,21 @@ function showStock(code) {
           .replace('<strong></strong>', '<a href="#theme/' + encodeURIComponent(h.th) + '"><strong>' + esc(h.th) + ' · ' + esc(h.seg) + '</strong></a> <span class="fact-tag">' + esc(h.x.role) + '</span>');
       }).join('');
     });
+    // 所属板块：东财 F10 板块成分（自建导出），只说明"东财这么归类"，不判断强弱
+    if ($('stock-boards-wrap')) {
+      $('stock-boards-wrap').style.display = 'none'; $('stock-boards').innerHTML = '';
+      load('boards.json').then(function (B) {
+        if (!B || !B.boards || !B.boards.length || !CUR || CUR.code !== code) return;
+        var mine = (boardsIndex(B)[code] || []).slice().sort(function (a, b) { return b.n - a.n; });
+        if (!mine.length) return;
+        $('stock-boards-wrap').style.display = '';
+        $('stock-boards').innerHTML = mine.map(function (x) {
+          return '<span class="fact-tag" style="cursor:default;">' + esc(x.name) + ' <span class="num t-muted" style="font-size:0.74rem;">' + x.n + '</span></span>';
+        }).join('') + '<p class="sec-meta" style="margin-top:8px; line-height:1.55;">共 ' + mine.length +
+          ' 个板块（东财接口不区分行业/概念/地域，这里也不分类，按成分股家数排序）。板块归属只说明东财这么归类，不代表强弱。' +
+          (B.coverage && B.coverage.stocks ? '全市场覆盖 ' + B.coverage.stocks + ' 只票，接口分页上限内未取到的票这里是空的。' : '') + '</p>';
+      });
+    }
     // 时间线：公告事件、龙虎榜、解禁、外资、国资，按日期倒序
     var tl = [];
     ev.forEach(function (e) { tl.push({ d: e.date, ic: 'doc', tone: 'accent', k: '公告 · ' + tagName(e.kind), x: e.title + (e.stop ? '（已终止）' : '') }); });
