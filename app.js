@@ -9,6 +9,9 @@ var esc = function (s) {
 };
 var $ = function (id) { return document.getElementById(id); };
 var DATA = {};
+// 量价标签（自建管线实时重算）与事件标签（原上游已注销，冻结留档）分开标注。
+var LIVE_TAGS = {};
+var LIVE_TAG_DATE = '';
 // 示例模式：只在本机地址加 ?sample 时，这几份从 sample/ 读（假数据，不上线），页面顶部出红条
 var SAMPLE = /^(127\.0\.0\.1|localhost|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)$/.test(location.hostname) && /[?&]sample\b/.test(location.search);
 var SAMPLE_FILES = ['market.json', 'research.json', 'themes.json', 'ledger.json', 'health.json'];
@@ -23,7 +26,7 @@ var LIVE_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/tel9980/signal-data@main/out/',
   'https://gcore.jsdelivr.net/gh/tel9980/signal-data@main/out/'
 ];
-var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json' };
+var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json' };
 // 盘中快照（交易日每 10 分钟刷新，独立分支，只含现价与指数，2 分钟缓存）
 var INTRADAY_MIRRORS = [
   'https://ag.1211.cc.cd/intraday/',
@@ -56,8 +59,45 @@ function loadLive(name) {
   if (SAMPLE || !LIVE_FILES[name]) return Promise.resolve(null);
   var file = LIVE_FILES[name];
   return fetchAny(LIVE_MIRRORS.map(function (b) { return b + file; }), 6000)
+    .then(function (d) {
+      // 量价标签成功取到就缓存到全局，供标签页/个股页叠加（失败静默，不影响页面）
+      if (name === 'quant-tags.json' && d && d.stocks) {
+        LIVE_TAGS = d.stocks;
+        LIVE_TAG_DATE = d.updated || '';
+      }
+      return d;
+    })
     .catch(function () { return null; });   // 数据源全挂时不影响页面，回退本地
 }
+// 把自建量价标签叠加到上游 tags.json 上；事件类保留但标注"历史留档"。
+// 同名标签（如放量上攻/主力大买）以自建为准，口径统一。
+function mergedTags(base) {
+  var t = base ? { rules: Object.assign({}, base.rules || {}), stocks: Object.assign({}, base.stocks || {}), updated: base.updated }
+               : { rules: {}, stocks: {}, updated: '' };
+  t.rules = Object.assign(t.rules, LIVE_TAG_RULES || {});
+  Object.keys(LIVE_TAGS).forEach(function (c) {
+    var v = t.stocks[c] || { name: '', tags: [], why: {} };
+    var keep = (v.tags || []).filter(function (x) { return !(LIVE_TAG_RULES && LIVE_TAG_RULES[x]); });
+    var add = LIVE_TAGS[c].tags || [];
+    v.tags = keep.concat(add.filter(function (x) { return keep.indexOf(x) < 0; }));
+    v.why = Object.assign({}, v.why || {}, LIVE_TAGS[c].why || {});
+    if (!v.name && LIVE_TAGS[c].name) v.name = LIVE_TAGS[c].name;
+    t.stocks[c] = v;
+  });
+  t._live = true;
+  t._liveDate = LIVE_TAG_DATE;
+  return t;
+}
+var LIVE_TAG_RULES = {
+  '放量上攻': '当日量比 ≥ 2 且涨幅 ≥ 3%',
+  '一年新高': '收盘价站上近 250 日最高价的 99.5%',
+  '主力大买': '当日主力净流入 ≥ 5000 万元',
+  '近月强势': '近 20 个交易日涨幅超过 20%',
+  '阶段回调': '近 60 个交易日跌幅超过 30%',
+  '高换手': '当日换手率超过 20%',
+  '地量': '当日量比低于 0.6',
+  '资金流出': '当日主力净流出超过 5000 万元'
+};
 var STALE_SHOWN = false;
 function staleMsg(atStr) {          // 数据陈旧判断：工作日 16:00 后还拿到 6 小时前的数据，或超过 3 天
   if (!atStr) return '';
@@ -110,6 +150,10 @@ function load(name) {               // 同一个文件只取一次；失败返�
         }
         showStale(staleMsg(merged.at));
         return merged;
+      });
+    } else if (name === 'tags.json') {     // 标签：自建量价标签实时叠加到冻结的事件标签上，同名以自建为准
+      DATA[name] = Promise.all([DATA[name], loadLive('quant-tags.json')]).then(function (r) {
+        return mergedTags(r[0]);
       });
     } else if (name === 'market.json') {   // 指数：只换 indices（顺带修掉北证50「距高点」那个错值），其余字段照旧
       DATA[name] = Promise.all([DATA[name], loadLive('indices.json')]).then(function (r) {
@@ -277,7 +321,9 @@ function drawRecent() {
 load('tags.json').then(function (t) {
   if (!t) { $('tags-upd').textContent = '标签数据暂不可用'; return; }
   var cnt = tagCounts(t);
-  $('tags-upd').textContent = '更新于 ' + t.updated + ' · 点进去看是哪些票';
+  $('tags-upd').textContent = (t._live
+    ? '量价标签 ' + (t._liveDate || '今日') + ' 实时 · 事件标签 ' + t.updated + ' 留档'
+    : '更新于 ' + t.updated) + ' · 点进去看是哪些票';
   $('home-tags').innerHTML = tagGroupsHtml(cnt);
   drawRecent();
 });
@@ -286,10 +332,11 @@ var TAG_SHOW = { '低于机构估算成本': '低于机构成本', '外资扎堆
   '国家级产业基金': '国家产业基金', '定增在途': '定增推进中', '重组在途': '并购重组在途', '重整在途': '破产重整在途',
   '摘帽在途': '申请摘帽在途', '解禁压力': '远期解禁压力', '近月解禁': '30天内解禁', '减持在途': '股东减持在途' };
 var TAG_GROUPS = [
-  ['资金与筹码', ['低于机构估算成本', '外资扎堆', '龙虎榜常客', '季末拉升']],
-  ['国资与产业定点', ['国资在十大股东', '国资新进', '国家级产业基金', '大厂定点']],
-  ['资本运作在途（近 90 天公告未终止）', ['定增在途', '重组在途', '重整在途', '摘帽在途']],
-  ['解禁与减持风险', ['解禁压力', '近月解禁', '减持在途']]
+  ['量价异动（自建·实时）', ['放量上攻', '一年新高', '主力大买', '近月强势', '阶段回调', '高换手', '地量', '资金流出']],
+  ['资金与筹码（历史留档）', ['低于机构估算成本', '外资扎堆', '龙虎榜常客', '季末拉升']],
+  ['国资与产业定点（历史留档）', ['国资在十大股东', '国资新进', '国家级产业基金', '大厂定点']],
+  ['资本运作在途（历史留档）', ['定增在途', '重组在途', '重整在途', '摘帽在途']],
+  ['解禁与减持风险（历史留档）', ['解禁压力', '近月解禁', '减持在途']]
 ];
 function tagName(k) { return TAG_SHOW[k] || k; }
 function tagGroupsHtml(cnt, active) {        // 没归进任何组的新标签放进"其他"，不会被漏掉
@@ -324,7 +371,9 @@ function drawTag(name) {
     TAG.name = cnt[name] ? name : names[0];
     $('tag-title').textContent = tagName(TAG.name);
     $('tag-rule').textContent = '判定规则：' + (t.rules[TAG.name] || '');
-    $('tag-upd').textContent = '更新于 ' + t.updated;
+    $('tag-upd').textContent = (t._live
+      ? ((LIVE_TAG_RULES[TAG.name] ? '自建实时 ' + (t._liveDate || '') : '历史留档 ') + t.updated)
+      : '更新于 ' + t.updated);
     $('tag-chips').innerHTML = tagGroupsHtml(cnt, TAG.name);
     $('tag-switch').open = false;
     var all = Object.keys(t.stocks).filter(function (c) { return t.stocks[c].tags.indexOf(TAG.name) >= 0; });
@@ -947,6 +996,15 @@ function showStock(code) {
   Promise.all([load('names.json'), load('tags.json'), load('s' + code.slice(-1) + '.json'), load('audit.json')]).then(function (r) {
     var sh = r[2] || {}, pick = function (k) { return (sh[k] && sh[k][code]) || null; };
     var t = pick('tags'), pool = pick('pool') || [], lhb = pick('lhb') || [], soe = pick('soe') || [], ev = pick('ev') || [], lift = pick('lift') || [];
+    // 个股页标签来自 s{code}.json 分片；把自建量价标签也叠上来（同名以自建为准）
+    if (LIVE_TAGS[code]) {
+      var lv = LIVE_TAGS[code];
+      t = t || { name: lv.name || '', tags: [], why: {} };
+      var _keep = (t.tags || []).filter(function (x) { return !LIVE_TAG_RULES[x]; });
+      t.tags = _keep.concat(lv.tags.filter(function (x) { return _keep.indexOf(x) < 0; }));
+      t.why = Object.assign({}, t.why || {}, lv.why || {});
+      if (!t.name) t.name = lv.name;
+    }
     var au = r[3] && r[3].stocks[code];
     var name = (t && t.name) || NAMES[code] || '未收录';
     CUR = { code: code, name: name, t: t, pool: pool, lhb: lhb, soe: soe, ev: ev, lift: lift, au: au, updated: sh.updated };
