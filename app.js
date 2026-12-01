@@ -212,16 +212,26 @@ function lastTradingDay() {          // 周末不算；工作日 19 点前，当
   while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1);
   return d.toISOString().slice(0, 10);
 }
-load('status.json').then(function (s) {
-  if (!s) return;
-  $('header-update-text').textContent = '数据 ' + s.updated.slice(5);
-  if (s.updated < lastTradingDay()) {
+// 页头新鲜度取自自建管线 stats.json（真实数据源）。
+// 注意：data/status.json 来自已停更的上游 zentaox/signal，日期冻结在 2026-11-24，
+// 不能再拿它判断新鲜度，否则会误报「数据过期」；它只留作 pool/stocks 静态计数。
+Promise.all([
+  load('status.json'),
+  fetchAny(LIVE_MIRRORS.map(function (b) { return b + 'stats.json'; }), 8000).catch(function () { return null; })
+]).then(function (r) {
+  var s = r[0], st = r[1];
+  if (s) {
+    $('portal-pool-count').textContent = s.pool.toLocaleString();
+    $('scan-count').textContent = s.stocks.toLocaleString() + ' 只票带线索标签';
+  }
+  var at = (st && st.at) || (s && s.updated);   // 自建优先，取不到时才回退旧状态文件
+  if (!at) return;
+  $('header-update-text').textContent = '数据 ' + at.slice(5, 10);
+  if (at.slice(0, 10) < lastTradingDay()) {
     ['header-health-dot', 'footer-health-dot'].forEach(function (id) { var el = $(id); if (el) el.className = 'status-dot expired'; });
-    $('stale-date').textContent = s.updated;
+    $('stale-date').textContent = at;
     document.body.setAttribute('data-state', 'expired');
   }
-  $('portal-pool-count').textContent = s.pool.toLocaleString();
-  $('scan-count').textContent = s.stocks.toLocaleString() + ' 只票带线索标签';
 });
 
 // ---------- 首页：搜索 ----------
