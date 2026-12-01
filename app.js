@@ -273,6 +273,9 @@ function lastTradingDay() {          // 周末不算；工作日 19 点前，当
   while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1);
   return d.toISOString().slice(0, 10);
 }
+// 已注销上游的四个分析页（持仓池/龙虎榜/研究榜/题材）永久冻结，
+// 统一在"更新于"后标注，避免用户误以为数据卡住了。
+var FROZEN_NOTE = ' · 已停更（历史留档）';
 // 页头新鲜度取自自建管线 stats.json（真实数据源）。
 // 注意：data/status.json 来自已停更的上游 zentaox/signal，日期冻结在 2026-11-24，
 // 不能再拿它判断新鲜度，否则会误报「数据过期」；它只留作 pool/stocks 静态计数。
@@ -493,7 +496,7 @@ function drawPool() {
   load('pool.json').then(function (P) {
     if (!P) { $('pool-meta').textContent = '持仓池数据暂不可用'; return; }
     var R = P.rows;
-    $('pool-upd').textContent = '行情 ' + (P.price_date || P.updated);
+    $('pool-upd').textContent = '行情 ' + (P.price_date || P.updated) + FROZEN_NOTE;
     // 报告期只列季报；回购公告附带的快照日期很多，合成一个"季报后的快照"
     var quarters = Array.from(new Set(R.filter(function (r) { return r.kind !== '快照'; }).map(function (r) { return r.q; }))).sort().reverse();
     // 按钮放“最新一期”：新一期记录数到上一期的十分之一才换上来，没到之前排在“更多”第一个
@@ -614,7 +617,7 @@ function drawSeats() {
   load('seats.json').then(function (D) {
     if (!D) { $('seats-meta').textContent = '席位数据暂不可用'; return; }
     var A = D.seats;
-    $('seats-upd').textContent = '更新于 ' + D.updated;
+    $('seats-upd').textContent = '更新于 ' + D.updated + FROZEN_NOTE;
     $('seats-sub').textContent = '看的是统计倾向，不是预测：龙虎榜只告诉你昨天谁买了。一个席位背后可能好几拨人，也可能换了人。统计区间最近 ' + D.days + ' 天。';
     // 四个汇总数：按"有后续涨跌统计的买入笔数"加权
     $('seats-tiles').innerHTML = [['全部', '全部席位'], ['营业部', '营业部'], ['机构专用', '机构专用'], ['北向', '北向']].map(function (x) {
@@ -743,7 +746,7 @@ var RS = { st: '全部', sort: '综合分' };
 function drawResearch() {
   load('research.json').then(function (R) {
     ready('research', !!R); if (!R) { $('research-upd').textContent = '建设中'; return; }
-    $('research-upd').textContent = '更新于 ' + R.updated;
+    $('research-upd').textContent = '更新于 ' + R.updated + FROZEN_NOTE;
     btnSet('research-st', 'cell-btn', Object.keys(RS_ST).map(function (k) { return { v: k, label: k, cnt: R.items.filter(RS_ST[k]).length }; }),
       RS.st, function (v) { RS.st = v; }, drawResearch);
     sortSelect('research-sort', Object.keys(RS_SORT), RS_SORT_TXT, RS.sort, function (v) { RS.sort = v; }, drawResearch);
@@ -776,7 +779,7 @@ function drawTheme(name) {
     var redraw = function () { TH.limit = 25; drawTheme(th.name); };
     $('theme-title').textContent = th.name;
     $('theme-sub').textContent = th.intro;
-    $('theme-upd').textContent = '更新于 ' + T.updated;
+    $('theme-upd').textContent = '更新于 ' + T.updated + FROZEN_NOTE;
     var nOf = function (t) { var u = {}; t.segments.forEach(function (g) { g.items.forEach(function (x) { u[x.code] = 1; }); }); return Object.keys(u).length; };   // 跨环节重复的只算一次
     $('theme-pick').innerHTML = T.themes.map(function (x) {
       return '<a class="cell-btn' + (x === th ? ' active' : '') + '" href="#theme/' + encodeURIComponent(x.name) + '"><span>' + esc(x.name) + '</span><span class="cnt">' + nOf(x) + '</span></a>';
