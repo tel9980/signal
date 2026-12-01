@@ -26,7 +26,7 @@ var LIVE_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/tel9980/signal-data@main/out/',
   'https://gcore.jsdelivr.net/gh/tel9980/signal-data@main/out/'
 ];
-var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json', 'boards.json': 'boards.json' };
+var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json', 'boards.json': 'boards.json', 'board-hist.json': 'board-hist.json', 'limits.json': 'limits.json', 'reports.json': 'reports.json' };
 // 排雷底稿按代码末位分 10 片，自建管线每天重算（东方财富财报 + 中登质押）
 for (var _ri = 0; _ri < 10; _ri++) LIVE_FILES['risk' + _ri + '.json'] = 'risk' + _ri + '.json';
 // 盘中快照（交易日每 10 分钟刷新，独立分支，只含现价与指数，2 分钟缓存）
@@ -176,6 +176,18 @@ function load(name) {               // 同一个文件只取一次；失败返�
     } else if (name === 'boards.json') {   // 东财板块成分：自建导出，本地没有留档，取不到就是没有
       DATA[name] = Promise.all([DATA[name], loadLive('boards.json')]).then(function (r) {
         return (r[1] && r[1].boards && r[1].boards.length) ? r[1] : r[0];
+      });
+    } else if (name === 'board-hist.json') {   // 板块每日快照：自建导出，本地没有留档，取不到就是没有
+      DATA[name] = Promise.all([DATA[name], loadLive('board-hist.json')]).then(function (r) {
+        return (r[1] && r[1].boards) ? r[1] : r[0];
+      });
+    } else if (name === 'limits.json') {   // 当日涨停/跌停池：自建导出，本地没有留档
+      DATA[name] = Promise.all([DATA[name], loadLive('limits.json')]).then(function (r) {
+        return (r[1] && r[1].date) ? r[1] : r[0];
+      });
+    } else if (name === 'reports.json') {   // 券商研报汇总：自建导出（东财研报公开接口），本地没有留档
+      DATA[name] = Promise.all([DATA[name], loadLive('reports.json')]).then(function (r) {
+        return (r[1] && r[1].stocks) ? r[1] : r[0];
       });
     } else if (/^risk\d\.json$/.test(name)) {   // 排雷底稿：自建东财财报+质押重算版覆盖；取不到用本地冻结留档
       DATA[name] = Promise.all([DATA[name], loadLive(name)]).then(function (r) {
@@ -728,14 +740,50 @@ function riskHtml(x) {
 function analysisHtml(a) {
   var src = function (L) { return (L || []).length ? ' <span class="t-muted num">' + L.map(esc).join(' ') + '</span>' : ''; };
   var row = function (k, v) { return v ? '<p class="an-row"><span class="an-k">' + k + '</span>' + v + '</p>' : ''; };
-  return '<div class="chain-head"><span class="voice-badge voice-ai">Signal 分析</span><span class="num t-muted">基于 ' + esc(a.data_date) + ' 的数据</span></div>' +
+  return '<div class="chain-head"><span class="voice-badge voice-ai">Signal 分析（历史留档 · 主观解读）</span><span class="num t-muted">基于 ' + esc(a.data_date) + ' 的数据</span></div>' +
     '<p class="an-one">' + esc(a.one_line) + '</p>' +
     (a.facts || []).map(function (e) { return row('事实', esc(e.text) + src(e.src)); }).join('') +
     (a.reads || []).map(function (e) { return row(esc(e.level), esc(e.text) + src(e.src)); }).join('') +
     row('下一步', esc(a.next)) +
     (a.risks || []).map(function (r) { return row('风险', '<span class="t-amber">' + esc(r) + '</span>'); }).join('') +
     row('别误读', esc(a.not_this)) +
-    '<p class="an-foot">研究记录，不是买卖建议。编号对应上面打包的事实；✅ 公告证实 · 🟡 间接迹象 · ❓ 猜测。</p>';
+    '<p class="an-foot">研究记录，不是买卖建议。编号对应上面打包的事实；✅ 公告证实 · 🟡 间接迹象 · ❓ 猜测。' +
+    '原上游已注销，这段分析冻结在上面的日期，不再更新；实时客观数据看上面的「机构观点」与下方时间线。</p>';
+}
+// 机构观点：券商研报的客观汇总（signal-data 的 export_reports.py 每天导出）
+// 只计数与陈列 —— 几家券商、评级怎么分布、有没有上调下调、EPS 预测多少、目标价几何。
+// 这些全是别人的判断，不是本站观点；目标价只有少数研报给，缺就写缺。
+function reportsHtml(r, doc) {
+  var win = doc ? (esc(doc.from || '') + ' ~ ' + esc(doc.to || '')) : '';
+  var rt = r.ratings || {};
+  var order = ['买入', '增持', '中性', '持有', '减持', '卖出', '未评级'];
+  var ratingTxt = order.filter(function (k) { return rt[k]; })
+    .map(function (k) { return k + ' <span class="num">' + rt[k] + '</span>'; }).join(' · ') || '—';
+  var cg = r.chg || {};
+  var chgTxt = Object.keys(cg).map(function (k) {
+    var cls = k === '下调' ? 't-amber' : (k === '上调' ? 'up' : '');
+    return '<span class="' + cls + '">' + esc(k) + ' <span class="num">' + cg[k] + '</span></span>';
+  }).join(' · ') || '—';
+  var eps = (r.eps_ty == null && r.eps_ny == null) ? '—'
+    : (r.eps_ty == null ? '—' : r.eps_ty) + ' → ' + (r.eps_ny == null ? '—' : r.eps_ny) +
+      (r.eps_date ? ' <span class="t-muted">（' + esc(r.eps_date) + ' 口径）</span>' : '');
+  var tp = r.target == null ? '<span class="t-muted">没有券商给目标价</span>'
+    : '<span class="num">' + r.target + '</span> <span class="t-muted">（' + esc(r.target_org || '') + '，' + esc(r.target_date || '') + '）</span>';
+  var row = function (k, v) { return '<p class="an-row"><span class="an-k">' + k + '</span>' + v + '</p>'; };
+  var titles = (r.titles || []).slice(0, 3).map(function (x) {
+    return '<li style="margin:5px 0; font-size:0.82rem;"><span class="t-muted num">' + esc(x.d) + '</span> ' +
+      esc(x.org || '') + (x.rating ? ' <span class="fact-tag">' + esc(x.rating) + '</span>' : '') +
+      ' ' + esc(x.title || '') + '</li>';
+  }).join('');
+  return '<div class="chain-head"><span class="voice-badge voice-machine">机构观点</span>' +
+    '<span class="num t-muted">近 ' + (r.n || 0) + ' 篇 · ' + (r.orgs || 0) + ' 家机构 · 最新 ' + esc(r.last || '') + '</span></div>' +
+    row('评级分布', ratingTxt) +
+    row('评级变动', chgTxt) +
+    row('预测 EPS', eps) +
+    row('目标价', tp) +
+    (titles ? '<p class="an-row"><span class="an-k">最新研报</span><span><ul style="margin:0; padding-left:16px;">' + titles + '</ul></span></p>' : '') +
+    '<p class="an-foot">以上都是券商自己的判断，本站只做计数与陈列，不是推荐，也不构成投资建议。' +
+    (win ? '统计区间 ' + win + '。' : '') + '</p>';
 }
 function verdictHtml(v) {
   if (!v) return '<span class="voice-badge voice-owner">' + PEN + ' 站主判定：暂无</span>';
@@ -870,7 +918,11 @@ function drawTheme(name) {
 // 成分来自东方财富 F10 板块数据（signal-data 的 export_boards.py 每天导出），涨跌用本仓库行情自己算。
 // 接口不区分行业/概念/地域，这里也不猜，只给「谁属于它、成分股当天平均涨跌多少」这类客观数字。
 var BD = { sort: '涨', limit: 40, map: null, src: null };
-var BD_SORT = { '涨': '排序：当日平均涨幅（高→低）', '跌': '排序：当日平均跌幅（低→高）', '家数': '排序：成分股家数（多→少）' };
+var BD_SORT = {
+  '涨': '排序：当日平均涨幅（高→低）', '跌': '排序：当日平均跌幅（低→高）',
+  '涨停': '排序：当日涨停家数（多→少）', '5日': '排序：近 5 日累计涨跌（高→低）',
+  '家数': '排序：成分股家数（多→少）'
+};
 function boardsIndex(B) {                 // 板块表 → 股票代码到板块的反查，同一份数据只建一次
   if (BD.src !== B) {
     var m = {};
@@ -892,8 +944,18 @@ function boardStats(B, px) {              // 每个板块的上涨/下跌家数�
       best.push([c, q[1]]);
     });
     best.sort(function (a, c) { return c[1] - a[1]; });
-    return { name: b.name, n: b.n, have: n, avg: n ? sum / n : null, up: up, dn: dn, best: best };
+    return { code: b.code, name: b.name, n: b.n, have: n, avg: n ? sum / n : null, up: up, dn: dn, best: best };
   }).filter(function (r) { return r.have >= 3; });   // 有行情的成分股少于 3 只，平均涨跌没有意义
+}
+// 板块每日快照（signal-data 的 export_board_stat.py）：自己攒历史，攒够才有 r5/r10/r20。
+// 不到 N 天就显示「—」，不拿半截数据冒充 5 日涨跌。
+function bdHist(H, code) {
+  var b = (H && H.boards && H.boards[code]) || null;
+  return b || null;
+}
+function bdSortVal(field, v) {
+  if (v == null) return field === '涨停' ? -1 : -9e9;
+  return v;
 }
 function drawBoards() {
   var box = $('boards-list');
@@ -905,37 +967,62 @@ function drawBoards() {
     boardsIndex(B);
     var cov = B.coverage || {};
     $('boards-upd').textContent = '成分 ' + (B.updated || '') + ' · 自建重算';
-    Promise.all([load('px.json'), load('names.json')]).then(function (r) {
-      var px = (r[0] && r[0].px) || {}, NM = r[1] || {};
-      var rows = boardStats(B, px);
-      rows.sort(BD.sort === '家数' ? function (a, b) { return b.n - a.n; }
-        : BD.sort === '跌' ? function (a, b) { return (a.avg == null ? 9e9 : a.avg) - (b.avg == null ? 9e9 : b.avg); }
-          : function (a, b) { return (b.avg == null ? -9e9 : b.avg) - (a.avg == null ? -9e9 : a.avg); });
-      var covTxt = cov.expected
-        ? '（接口分页上限内取到 ' + (cov.rows / cov.expected * 100).toFixed(1) + '%，' + (cov.stocks || 0) + ' 只票）'
-        : (cov.stocks ? '（' + cov.stocks + ' 只票）' : '');
-      $('boards-meta').innerHTML = '共 <strong>' + rows.length + '</strong> 个板块' + covTxt +
-        ' · 涨跌＝成分股当日<strong>简单平均</strong>，不加权 · ' + BD_SORT[BD.sort];
-      $('boards-chips').innerHTML = Object.keys(BD_SORT).map(function (k) {
-        return '<button type="button" class="chip' + (BD.sort === k ? ' on' : '') + '" data-bd="' + esc(k) + '">按' + esc(k) + '</button>';
-      }).join('');
-      $('boards-chips').querySelectorAll('[data-bd]').forEach(function (b) {
-        b.onclick = function () { BD.sort = b.getAttribute('data-bd'); BD.limit = 40; drawBoards(); };
+    Promise.all([load('px.json'), load('names.json'), load('board-hist.json'), load('limits.json')])
+      .then(function (r) {
+        var px = (r[0] && r[0].px) || {}, NM = r[1] || {}, H = r[2] || null, LM = r[3] || null;
+        var rows = boardStats(B, px);
+        rows.forEach(function (x) {
+          var h = bdHist(H, x.code);
+          x.lim = h ? (h.lim || 0) : null;
+          x.r5 = h ? h.r5 : null;
+          x.r10 = h ? h.r10 : null;
+          x.r20 = h ? h.r20 : null;
+        });
+        var by = {
+          '家数': function (a, b) { return b.n - a.n; },
+          '跌': function (a, b) { return bdSortVal('跌', a.avg) - bdSortVal('跌', b.avg); },
+          '涨停': function (a, b) { return bdSortVal('涨停', b.lim) - bdSortVal('涨停', a.lim); },
+          '5日': function (a, b) { return bdSortVal('5日', b.r5) - bdSortVal('5日', a.r5); },
+          '涨': function (a, b) { return bdSortVal('涨', b.avg) - bdSortVal('涨', a.avg); }
+        };
+        rows.sort(by[BD.sort] || by['涨']);
+        var covTxt = cov.expected
+          ? '（接口分页上限内取到 ' + (cov.rows / cov.expected * 100).toFixed(1) + '%，' + (cov.stocks || 0) + ' 只票）'
+          : (cov.stocks ? '（' + cov.stocks + ' 只票）' : '');
+        var days = (H && H.days_n) || 0;
+        var histTxt = days >= 20 ? ('历史 ' + days + ' 天')
+          : days ? ('历史仅 ' + days + ' 天，5/10/20 日涨跌攒够才显示')
+            : '还没有快照历史';
+        var limTxt = LM && LM.zt_total
+          ? ' · 今日涨停 <strong>' + LM.zt_total + '</strong> 家（最高 ' + (LM.max_lbc || 1) + ' 连板）'
+          : '';
+        $('boards-meta').innerHTML = '共 <strong>' + rows.length + '</strong> 个板块' + covTxt + limTxt +
+          ' · 涨跌＝成分股当日<strong>简单平均</strong>，不加权 · ' + histTxt + ' · ' + BD_SORT[BD.sort];
+        $('boards-chips').innerHTML = Object.keys(BD_SORT).map(function (k) {
+          return '<button type="button" class="chip' + (BD.sort === k ? ' on' : '') + '" data-bd="' + esc(k) + '">按' + esc(k) + '</button>';
+        }).join('');
+        $('boards-chips').querySelectorAll('[data-bd]').forEach(function (b) {
+          b.onclick = function () { BD.sort = b.getAttribute('data-bd'); BD.limit = 40; drawBoards(); };
+        });
+        box.innerHTML = rows.slice(0, BD.limit).map(function (r) {
+          var lead = r.best.slice(0, 3).map(function (x) {
+            return stockLink(x[0], NM[x[0]] || x[0]) + ' <span class="num ' + tone(x[1]) + '" style="font-size:0.8rem;">' + pct(x[1]) + '</span>';
+          }).join('　');
+          var lim = r.lim == null ? '<span class="sec-meta">涨停 —</span>'
+            : (r.lim ? '<span class="fact-tag" style="color:#c0392b;">涨停 ' + r.lim + '</span>' : '<span class="sec-meta">涨停 0</span>');
+          var multi = '<span class="sec-meta">5日 <span class="num ' + tone(r.r5) + '">' + (r.r5 == null ? '—' : pct(r.r5)) + '</span>' +
+            ' · 20日 <span class="num ' + tone(r.r20) + '">' + (r.r20 == null ? '—' : pct(r.r20)) + '</span></span>';
+          return '<div class="card" style="padding:10px 12px; margin-bottom:8px;">' +
+            '<div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">' +
+            '<strong style="font-size:0.95rem;">' + esc(r.name) + '</strong>' +
+            '<span class="sec-meta">' + r.n + ' 只</span>' +
+            '<span class="num ' + tone(r.avg) + '" style="font-weight:700;">' + (r.avg == null ? '—' : pct(r.avg)) + '</span>' +
+            '<span class="sec-meta">涨 ' + r.up + ' / 跌 ' + r.dn + '</span>' +
+            lim + multi +
+            '</div><div style="margin-top:6px; font-size:0.84rem;">领涨：' + lead + '</div></div>';
+        }).join('');
+        more('boards-more', rows.length - BD.limit, function () { BD.limit += 40; drawBoards(); });
       });
-      box.innerHTML = rows.slice(0, BD.limit).map(function (r) {
-        var lead = r.best.slice(0, 3).map(function (x) {
-          return stockLink(x[0], NM[x[0]] || x[0]) + ' <span class="num ' + tone(x[1]) + '" style="font-size:0.8rem;">' + pct(x[1]) + '</span>';
-        }).join('　');
-        return '<div class="card" style="padding:10px 12px; margin-bottom:8px;">' +
-          '<div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">' +
-          '<strong style="font-size:0.95rem;">' + esc(r.name) + '</strong>' +
-          '<span class="sec-meta">' + r.n + ' 只</span>' +
-          '<span class="num ' + tone(r.avg) + '" style="font-weight:700;">' + (r.avg == null ? '—' : pct(r.avg)) + '</span>' +
-          '<span class="sec-meta">涨 ' + r.up + ' / 跌 ' + r.dn + '</span>' +
-          '</div><div style="margin-top:6px; font-size:0.84rem;">领涨：' + lead + '</div></div>';
-      }).join('');
-      more('boards-more', rows.length - BD.limit, function () { BD.limit += 40; drawBoards(); });
-    });
   });
 }
 
@@ -1259,7 +1346,16 @@ function showStock(code) {
       $('stock-risk').innerHTML = riskHtml(x);
       $('stock-risk-wrap').style.display = '';
     });
-    // Signal 分析（Muse 写、经校验）：放在“复制给 AI”下面，打包时附在最后
+    // 机构观点（券商研报客观汇总）：先给可核查的计数，再给留档的主观解读
+    $('stock-reports').style.display = 'none'; $('stock-reports').innerHTML = '';
+    load('reports.json').then(function (RP) {
+      var x = RP && RP.stocks && RP.stocks[code];
+      if (!x || !CUR || CUR.code !== code) return;
+      CUR.reports = x;
+      $('stock-reports').innerHTML = reportsHtml(x, RP);
+      $('stock-reports').style.display = '';
+    });
+    // Signal 分析（Muse 写、经校验，上游注销后冻结）：放在“复制给 AI”下面，打包时附在最后
     $('stock-analysis').style.display = 'none'; $('stock-analysis').innerHTML = '';
     load('analysis.json').then(function (A) {
       var a = A && A.items && A.items[code];
@@ -1301,10 +1397,19 @@ $('copy-ai-btn').addEventListener('click', function () {
   c.lhb.slice(0, 5).forEach(function (e) { L.push('龙虎榜：' + e.date + ' ' + e.explain); });
   c.lift.forEach(function (e) { L.push('解禁：' + e.date + '，占流通' + e.free_ratio + '%'); });
   L.push('请帮我梳理：1) 这些事实说明它处在什么阶段；2) 下一个要等的节点是什么；3) 什么情况算看错。');
+  if (c.reports) {
+    var rp = c.reports;
+    var rt = Object.keys(rp.ratings || {}).map(function (k) { return k + ' ' + rp.ratings[k]; }).join(' / ');
+    L.push('机构观点（券商研报汇总，近 ' + rp.n + ' 篇 / ' + rp.orgs + ' 家机构，最新 ' + rp.last + '）：' +
+      (rt ? '评级分布 ' + rt : '无评级') +
+      (rp.eps_ty != null || rp.eps_ny != null ? '；预测 EPS ' + (rp.eps_ty == null ? '—' : rp.eps_ty) + ' → ' + (rp.eps_ny == null ? '—' : rp.eps_ny) : '') +
+      (rp.target != null ? '；目标价 ' + rp.target + '（' + (rp.target_org || '') + ' ' + (rp.target_date || '') + '）' : '；没有券商给目标价'));
+    (rp.titles || []).slice(0, 3).forEach(function (x) { L.push('研报：' + x.d + ' ' + x.org + (x.rating ? '（' + x.rating + '）' : '') + ' ' + x.title); });
+  }
   if (c.analysis) {
     var a = c.analysis;
     L.push('', '以上是原始数据。请先独立判断，再看下面这段 Signal 的初步分析，指出你和它哪里不同、它哪里可能错了。',
-      '【Signal 分析（基于 ' + a.data_date + ' 的数据）】' + a.one_line);
+      '【Signal 分析（历史留档，基于 ' + a.data_date + ' 的数据，上游已注销不再更新）】' + a.one_line);
     (a.facts || []).forEach(function (e) { L.push('事实：' + e.text); });
     (a.reads || []).forEach(function (e) { L.push(e.text + ' ' + e.level); });
     if (a.next) L.push('下一个节点：' + a.next);
