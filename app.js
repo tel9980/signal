@@ -733,7 +733,7 @@ load('market.json').then(function (M) {
 });
 load('research.json').then(function (R) {
   if (!R) return;
-  $('portal-research-tag').textContent = '每天更新';
+  $('portal-research-tag').textContent = '已停更（留档）';
   $('home-research').style.display = '';
   $('home-research-list').innerHTML = R.items.slice(0, 5).map(function (x) {
     return '<div class="top5-row"><span class="num t-muted">' + x.rank + '</span>' + stockLink(x.code, x.name) +
@@ -1100,7 +1100,7 @@ function showStock(code) {
     pool.forEach(function (e) { tl.push({ d: e.notice || e.q, ic: 'globe', k: '外资通道', x: e.holder + ' ' + e.chg + '（' + e.q + ' ' + e.kind + '，第 ' + e.rank + ' 名，占流通 ' + e.ratio + '%，估算成本 ' + e.cost + '，现价偏离 ' + pct(e.dev) + '）' }); });
     soe.forEach(function (e) { tl.push({ d: e.q, ic: 'bank', k: '国资', x: e.holder + ' ' + e.chg + '（' + e.q + '，第 ' + e.rank + ' 名，占流通 ' + e.ratio + '%）' }); });
     tl.sort(function (a, b) { return b.d.localeCompare(a.d); });
-    $('stock-tl-meta').textContent = '数据 ' + (sh.updated || '');
+    $('stock-tl-meta').textContent = '事件数据 ' + (sh.updated || '') + FROZEN_NOTE;
     var TL_SHOW = 8;                           // 默认只显示最近 8 条，其余点按钮展开
     var drawTl = function (n) {
     $('stock-tl').innerHTML = tl.length ? tl.slice(0, n).map(function (e) {
@@ -1117,7 +1117,7 @@ function showStock(code) {
       var x = K && K.stocks[code];
       if (!x || !CUR || CUR.code !== code) return;
       CUR.risk = x;
-      $('stock-risk-meta').textContent = '财报 ' + x.period + '（' + x.notice + ' 披露）';
+      $('stock-risk-meta').textContent = '财报 ' + x.period + '（' + x.notice + ' 披露，历史留档）';
       $('stock-risk').innerHTML = riskHtml(x);
       $('stock-risk-wrap').style.display = '';
     });
@@ -1149,7 +1149,7 @@ function showStock(code) {
 $('copy-ai-btn').addEventListener('click', function () {
   if (!CUR) return;
   var c = CUR, L = ['【Signal 公开事实包】请只根据下面的公开事实做独立研究，不要给买卖建议。',
-    '标的：' + c.name + '（' + c.code + '），数据日期 ' + (c.updated || '')];
+    '标的：' + c.name + '（' + c.code + '），事件数据日期 ' + (c.updated || '') + '（原上游已停更，仅作历史留档）'];
   if (c.px) L.push('股价：' + c.px.p.toFixed(2) + '，当日 ' + pct(c.px.chg) + '（' + c.px.at + '）');
   if (c.t) L.push('线索标签：' + c.t.tags.map(function (x) { return x + '（' + (c.t.why[x] || '') + '）'; }).join('；'));
   if (c.au) L.push('审核状态：' + c.au.ex + ' ' + c.au.st + '，更新 ' + c.au.updt + (c.au.acpt ? '，受理 ' + c.au.acpt : ''));
