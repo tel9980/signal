@@ -26,7 +26,9 @@ var LIVE_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/tel9980/signal-data@main/out/',
   'https://gcore.jsdelivr.net/gh/tel9980/signal-data@main/out/'
 ];
-var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json' };
+var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json' };
+// 排雷底稿按代码末位分 10 片，自建管线每天重算（东方财富财报 + 中登质押）
+for (var _ri = 0; _ri < 10; _ri++) LIVE_FILES['risk' + _ri + '.json'] = 'risk' + _ri + '.json';
 // 盘中快照（交易日每 10 分钟刷新，独立分支，只含现价与指数，2 分钟缓存）
 var INTRADAY_MIRRORS = [
   'https://ag.1211.cc.cd/intraday/',
@@ -167,6 +169,14 @@ function load(name) {               // 同一个文件只取一次；失败返�
       DATA[name] = Promise.all([DATA[name], loadLive('events.json')]).then(function (r) {
         return (r[1] && r[1].ev) ? r[1] : r[0];
       });
+    } else if (name === 'research.json') {   // 研究榜：自建规则重算版实时覆盖；取不到用本地冻结留档
+      DATA[name] = Promise.all([DATA[name], loadLive('research.json')]).then(function (r) {
+        return (r[1] && r[1].items && r[1].items.length) ? r[1] : r[0];
+      });
+    } else if (/^risk\d\.json$/.test(name)) {   // 排雷底稿：自建东财财报+质押重算版覆盖；取不到用本地冻结留档
+      DATA[name] = Promise.all([DATA[name], loadLive(name)]).then(function (r) {
+        return (r[1] && r[1].stocks && Object.keys(r[1].stocks).length) ? r[1] : r[0];
+      });
     } else if (name === 'market.json') {   // 指数/摘要/涨跌家数：自建 indices+stats 实时重算；行业/外盘无源，标注留档
       DATA[name] = Promise.all([
         DATA[name],
@@ -288,6 +298,7 @@ function lastTradingDay() {          // 周末不算；工作日 19 点前，当
 // 已注销上游的四个分析页（持仓池/龙虎榜/研究榜/题材）永久冻结，
 // 统一在"更新于"后标注，避免用户误以为数据卡住了。
 var FROZEN_NOTE = ' · 已停更（历史留档）';
+function isLiveSrc(x) { return !!(x && x._source && x._source.indexOf('自建') >= 0); }   // 自建管线重算的数据，不用「已停更」
 // 页头新鲜度取自自建管线 stats.json（真实数据源）。
 // 注意：data/status.json 来自已停更的上游 zentaox/signal，日期冻结在 2026-11-24，
 // 不能再拿它判断新鲜度，否则会误报「数据过期」；它只留作 pool/stocks 静态计数。
@@ -300,6 +311,12 @@ Promise.all([
     $('portal-pool-count').textContent = s.pool.toLocaleString();
     $('scan-count').textContent = s.stocks.toLocaleString() + ' 只票带线索标签';
   }
+  // 持仓池计数与标签改用自建 pool.json（status.json 是已停更上游的旧计数）
+  load('pool.json').then(function (P) {
+    if (!P || !P.rows) return;
+    var tg = $('portal-pool-tag'); if (tg) tg.textContent = isLiveSrc(P) ? '自建重算' : '已停更（留档）';
+    if (P.rows.length) $('portal-pool-count').textContent = P.rows.length.toLocaleString();
+  });
   var at = (st && st.at) || (s && s.updated);   // 自建优先，取不到时才回退旧状态文件
   if (!at) return;
   $('header-update-text').textContent = '数据 ' + at.slice(5, 10);
@@ -746,7 +763,7 @@ load('market.json').then(function (M) {
 });
 load('research.json').then(function (R) {
   if (!R) return;
-  $('portal-research-tag').textContent = '已停更（留档）';
+  $('portal-research-tag').textContent = isLiveSrc(R) ? '自建重算' : '已停更（留档）';
   $('home-research').style.display = '';
   $('home-research-list').innerHTML = R.items.slice(0, 5).map(function (x) {
     return '<div class="top5-row"><span class="num t-muted">' + x.rank + '</span>' + stockLink(x.code, x.name) +
@@ -764,7 +781,8 @@ var RS = { st: '全部', sort: '综合分' };
 function drawResearch() {
   load('research.json').then(function (R) {
     ready('research', !!R); if (!R) { $('research-upd').textContent = '建设中'; return; }
-    $('research-upd').textContent = '更新于 ' + R.updated + FROZEN_NOTE;
+    var liveR = isLiveSrc(R);
+    $('research-upd').textContent = '更新于 ' + R.updated + (liveR ? ' · 自建重算（东财公开数据口径）' : FROZEN_NOTE);
     btnSet('research-st', 'cell-btn', Object.keys(RS_ST).map(function (k) { return { v: k, label: k, cnt: R.items.filter(RS_ST[k]).length }; }),
       RS.st, function (v) { RS.st = v; }, drawResearch);
     sortSelect('research-sort', Object.keys(RS_SORT), RS_SORT_TXT, RS.sort, function (v) { RS.sort = v; }, drawResearch);
@@ -781,8 +799,10 @@ function drawResearch() {
         '<div class="r-footer"><span class="voice-badge voice-ai">' + (x.report ? 'AI 报告 ' + '★'.repeat(x.report.stars) : 'AI 报告：待研究') + '</span><a href="#stock/' + x.code + '" style="color:var(--accent); font-weight:600;">查看详情 →</a></div></article>';
     }).join('');
     $('research-rules').innerHTML = '<table class="rules-table">' + R.rules.map(function (r) { return '<tr><td>' + esc(r.fact) + '</td><td>' + esc(r.score) + '</td></tr>'; }).join('') +
-      '</table><p style="margin-top:8px;">候选：带线索标签的票加上近 5 日涨停的票。每天留前 30 名，第一次进前 30 记为“新上榜”，首次上榜日期永久保留。</p>' +
-      '<p style="margin-top:6px;">成绩：用 2026-09-23 的数据回放，这套规则还挑不出之后一个月大涨的票，所以这里只是线索排序，不是预测。每天的前 30 名都存档，满一个月起公布它们后来的表现，权重照成绩调。</p>';
+      '</table><p style="margin-top:8px;">候选：有线索的票（外资/国资新进、定增重组在途、未来 12 个月解禁、减持计划）加上近 5 个交易日涨停的票。每天留前 30 名，第一次进前 30 记为“新上榜”，首次上榜日期永久保留。</p>' +
+      (liveR ? '<p style="margin-top:6px;">口径提示：外资名册与国资股东取东方财富十大流通股东（最新一期 ' + esc(R.quarter || '') + '）；事件按公告标题关键词分类，“推进”= 标题里出现问询/回复/过会/注册生效/受理；外资成本 = 季末持仓市值÷持股数，是季末参考价不是真实建仓成本；解禁占比取东财限售解禁表的占流通股比例。这些都是可核查的公开事实，但与原上游的判定口径不同。</p>' +
+        '<p style="margin-top:6px;">这是线索排序，不是预测，也不构成投资建议。榜单每天重算，同一天内不再变。</p>'
+      : '<p style="margin-top:6px;">成绩：用 2026-09-23 的数据回放，这套规则还挑不出之后一个月大涨的票，所以这里只是线索排序，不是预测。每天的前 30 名都存档，满一个月起公布它们后来的表现，权重照成绩调。</p>');
   });
 }
 
@@ -1141,8 +1161,8 @@ function showStock(code) {
     load('risk' + code.slice(-1) + '.json').then(function (K) {
       var x = K && K.stocks[code];
       if (!x || !CUR || CUR.code !== code) return;
-      CUR.risk = x;
-      $('stock-risk-meta').textContent = '财报 ' + x.period + '（' + x.notice + ' 披露，历史留档）';
+      CUR.risk = x; CUR.riskSrc = isLiveSrc(K);
+      $('stock-risk-meta').textContent = '财报 ' + x.period + '（' + x.notice + ' 披露' + (isLiveSrc(K) ? ' · 东财财报 + 中登质押，自建重算' : '，历史留档') + '）';
       $('stock-risk').innerHTML = riskHtml(x);
       $('stock-risk-wrap').style.display = '';
     });
@@ -1174,14 +1194,14 @@ function showStock(code) {
 $('copy-ai-btn').addEventListener('click', function () {
   if (!CUR) return;
   var c = CUR, L = ['【Signal 公开事实包】请只根据下面的公开事实做独立研究，不要给买卖建议。',
-    '标的：' + c.name + '（' + c.code + '），事件数据日期 ' + (c.updated || '') + '（原上游已停更，仅作历史留档）'];
+    '标的：' + c.name + '（' + c.code + '），事件留档日期 ' + (c.updated || '') + '（标签与留档事件来自已停更的原上游；公告为东方财富标题分类，需核对原文）'];
   if (c.px) L.push('股价：' + c.px.p.toFixed(2) + '，当日 ' + pct(c.px.chg) + '（' + c.px.at + '）');
   if (c.t) L.push('线索标签：' + c.t.tags.map(function (x) { return x + '（' + (c.t.why[x] || '') + '）'; }).join('；') + '（标签为历史留档，公告为东财标题分类，仅供核对原文）');
   if (c.au) L.push('审核状态：' + c.au.ex + ' ' + c.au.st + '，更新 ' + c.au.updt + (c.au.acpt ? '，受理 ' + c.au.acpt : ''));
   c.pool.forEach(function (e) { L.push('外资：' + e.q + ' ' + e.holder + ' ' + e.chg + '，第' + e.rank + '名，占流通' + e.ratio + '%，估算成本' + e.cost + '（估算值，季报滞后）'); });
   c.soe.forEach(function (e) { L.push('国资：' + e.q + ' ' + e.holder + ' ' + e.chg + '，占流通' + e.ratio + '%'); });
   if (c.research) L.push(c.research);
-  if (c.risk) { var k = c.risk; L.push('排雷（' + k.period + ' 财报）：' + (k.flags.length ? '雷标 ' + k.flags.join('、') + '；' : '无雷标；') + '经营现金流 ' + k.cf.join('/') + ' 亿（今年累计/' + k.cf_d[1].slice(0, 4) + '/' + k.cf_d[2].slice(0, 4) + '），净资产 ' + k.equity + ' 亿，负债率 ' + k.debt + '%，质押比例 ' + (k.pledge == null ? '无' : k.pledge + '%')); }
+  if (c.risk) { var k = c.risk; L.push('排雷（' + k.period + ' 财报' + (c.riskSrc ? '，东方财富财报+中登质押，自建重算' : '，历史留档') + '）：' + (k.flags.length ? '雷标 ' + k.flags.join('、') + '；' : '无雷标；') + '经营现金流 ' + k.cf.join('/') + ' 亿（今年累计/' + k.cf_d[1].slice(0, 4) + '/' + k.cf_d[2].slice(0, 4) + '），净资产 ' + k.equity + ' 亿，负债率 ' + k.debt + '%，质押比例 ' + (k.pledge == null ? '无' : k.pledge + '%')); }
   (c.chains || []).forEach(function (x) { L.push('进度：' + x); });
   (c.themes || []).forEach(function (x) { L.push('题材：' + x); });
   c.ev.slice(0, 8).forEach(function (e) { L.push('公告：' + e.date + ' ' + e.title); });
