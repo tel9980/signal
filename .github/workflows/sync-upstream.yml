@@ -1,19 +1,20 @@
-name: 同步上游数据
+name: 同步自建兜底数据
 
-# signal 站点除了行情层（px / indices，由 signal-data 管线覆盖）之外，
-# 还有 30 多个数据文件来自上游 zentaox/signal（机构持仓、龙虎榜、标签、体检等）。
-# 本工作流每天把上游 data/ 里"有变化"的文件同步到本 fork，避免分叉后数据永久落后。
+# 原上游 zentaox/signal 账号已注销（GitHub 404、0 公开仓库），
+# 历史分析类数据（标签/排雷/龙虎榜/研报/题材）已冻结在 2026-11-24，无源可更新。
+# 本工作流不再尝试 clone 已消失的上游，改为每天从自建管线 signal-data 拉取
+# 仍可更新、且站点会用到的兜底文件到 data/，避免前端远程源全挂时出现「建设中」。
 
 on:
   schedule:
-    - cron: '15 21 * * *'   # 每天 UTC 21:15 = 北京时间 05:15（上游通常在凌晨更新）
-  workflow_dispatch:        # 也可以在 Actions 页面手动点一下
+    - cron: '15 21 * * *'   # 每天 UTC 21:15 = 北京时间 05:15
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: sync-upstream
+  group: sync-fallback
   cancel-in-progress: false
 
 jobs:
@@ -25,58 +26,37 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: 抓取并比对上游 data/（浅克隆，避免 raw CDN 缓存导致误判「没变化」）
-        env:
-          UPSTREAM_REPO: zentaox/signal
-          UPSTREAM_REF: main
+      - name: 从自建管线拉取兜底文件
+        id: fetch
         run: |
           set -euo pipefail
-          rm -rf /tmp/upstream
-          git clone --depth 1 --filter=blob:none --sparse \
-            "https://github.com/${UPSTREAM_REPO}" /tmp/upstream -q
-          git -C /tmp/upstream sparse-checkout set data
-          git -C /tmp/upstream rev-parse --short HEAD
-
+          BASE="https://raw.githubusercontent.com/tel9980/signal-data/main/out"
           changed=0
-          same=0
-          failed=0
-          for f in /tmp/upstream/data/*.json; do
-            name="data/$(basename "$f")"
-            if [ -f "$name" ] && cmp -s "$f" "$name"; then
-              same=$((same+1))
-            else
-              cp "$f" "$name" && changed=$((changed+1)) && echo "  ~ $name"
-            fi
-          done
-          # 顺带把自建台账的 ledger.json 拉来当本地兜底：
-          # 前端三个远程源全超时时会读 data/ledger.json，这份必须存在且保持较新，
-          # 否则用户会看到「建设中」。拉取失败不影响上游同步。
-          LEDGER_URL="https://raw.githubusercontent.com/tel9980/signal-data/main/out/ledger.json"
-          if curl -fsSL --max-time 30 "$LEDGER_URL" -o /tmp/ledger.json 2>/dev/null; then
-            if python3 -c "import json,sys; d=json.load(open('/tmp/ledger.json')); sys.exit(0 if d.get('v')==2 else 1)" 2>/dev/null; then
-              if ! cmp -s /tmp/ledger.json data/ledger.json 2>/dev/null; then
-                cp /tmp/ledger.json data/ledger.json && changed=$((changed+1)) && echo "  ~ data/ledger.json（自建台账兜底）"
+          # 台账：前端三个远程源超时时会读 data/ledger.json，必须存在且较新
+          for name in ledger.json; do
+            if curl -fsSL --max-time 30 "$BASE/$name" -o "/tmp/$name" 2>/dev/null; then
+              if python3 -c "import json,sys; json.load(open('/tmp/$name'))" 2>/dev/null; then
+                if ! cmp -s "/tmp/$name" "data/$name" 2>/dev/null; then
+                  cp "/tmp/$name" "data/$name" && changed=$((changed+1)) && echo "  ~ data/$name（自建兜底）"
+                fi
+              else
+                echo "  ! $name 不是合法 JSON，跳过"
               fi
             else
-              echo "  ! 台账文件 v!=2，跳过"
+              echo "  ! $name 拉取失败，保留现有兜底"
             fi
-          else
-            echo "  ! 台账拉取失败，保留现有兜底"
-          fi
-
-          echo "有变化 $changed 个，未变 $same 个，失败 $failed 个"
+          done
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
-        id: fetch
 
       - name: 提交变化
         if: steps.fetch.outputs.changed != '0'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A data/
-          MSG="chore: 同步上游数据 $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git add data/ledger.json
+          MSG="chore: 同步自建兜底数据 $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           # 滚动提交：连续同步只保留一条，避免仓库无限膨胀
-          if git log -1 --pretty=%s | grep -q '^chore: 同步上游数据'; then
+          if git log -1 --pretty=%s | grep -q '^chore: 同步自建兜底数据'; then
             git commit --amend -m "$MSG"
           else
             git commit -m "$MSG"
@@ -87,3 +67,4 @@ jobs:
         run: |
           echo "### 同步结果" >> "$GITHUB_STEP_SUMMARY"
           echo "有变化文件数：${{ steps.fetch.outputs.changed }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "上游 zentaox 已注销，分析类历史数据冻结于 2026-11-24，无源可更新。" >> "$GITHUB_STEP_SUMMARY"

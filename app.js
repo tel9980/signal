@@ -826,17 +826,28 @@ function drawHealthLive() {
       out.join('') + '</tbody></table></div>';
   });
 }
+// 上游 zentaox 账号已注销，health.json 里的 status 写死为 ok、日期冻结在 2026-11-24，
+// 不能再信任它。按 x.last 实际时间重算状态：>3 天=已停更红，>36 小时=快过期黄。
+function upstreamRow(x) {
+  var t = Date.parse(String(x.last || '').replace(' ', 'T') + ':00+08:00');
+  var ageH = isNaN(t) ? 9999 : (Date.now() - t) / 3600000;
+  var st = ageH > 72 ? 'stale' : (ageH > 36 ? 'warn' : (x.status === 'ok' ? 'ok' : x.status));
+  var note = (st === 'stale' && !x.note) ? '上游已停更' : x.note;
+  return Object.assign({}, x, { status: st, note: note });
+}
 function drawHealth() {
   drawHealthLive();
   load('health.json').then(function (H) {
     ready('health', !!H); if (!H) { $('health-upd').textContent = '建设中'; return; }
-    $('health-upd').textContent = '自检 ' + H.checked;
+    $('health-upd').textContent = '上游自检 ' + H.checked + ' · 已停更';
     $('health-tbody').innerHTML = H.sources.map(function (x) {
-      return '<tr><td><strong>' + esc(x.name) + '</strong></td><td class="num">' + esc(x.last) + '</td><td>' + esc(x.every) + '</td><td>' + healthBadge(x) + '</td></tr>';
+      var y = upstreamRow(x);
+      return '<tr><td><strong>' + esc(x.name) + '</strong></td><td class="num">' + esc(x.last) + '</td><td>' + esc(x.every) + '</td><td>' + healthBadge(y) + '</td></tr>';
     }).join('');
     $('health-cards').innerHTML = H.sources.map(function (x) {
+      var y = upstreamRow(x);
       return '<div class="card"><div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;"><strong>' + esc(x.name) + '</strong></div>' +
-        '<div style="font-size:0.8rem; color:var(--ink-2); margin-bottom:8px;">最后更新 <span class="num">' + esc(x.last) + '</span> · ' + esc(x.every) + '</div>' + healthBadge(x) + '</div>';
+        '<div style="font-size:0.8rem; color:var(--ink-2); margin-bottom:8px;">最后更新 <span class="num">' + esc(x.last) + '</span> · ' + esc(x.every) + '</div>' + healthBadge(y) + '</div>';
     }).join('');
   });
 }
