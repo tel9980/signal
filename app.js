@@ -26,7 +26,7 @@ var LIVE_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/tel9980/signal-data@main/out/',
   'https://gcore.jsdelivr.net/gh/tel9980/signal-data@main/out/'
 ];
-var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json' };
+var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json' };
 // 盘中快照（交易日每 10 分钟刷新，独立分支，只含现价与指数，2 分钟缓存）
 var INTRADAY_MIRRORS = [
   'https://ag.1211.cc.cd/intraday/',
@@ -158,6 +158,14 @@ function load(name) {               // 同一个文件只取一次；失败返�
     } else if (name === 'seats.json') {   // 龙虎榜席位：自建东财重算版实时覆盖；取不到用本地冻结留档
       DATA[name] = Promise.all([DATA[name], loadLive('seats.json')]).then(function (r) {
         return (r[1] && r[1].seats && r[1].seats.length) ? r[1] : r[0];
+      });
+    } else if (name === 'pool.json') {   // 外资持仓池：自建东财重算版实时覆盖；取不到用本地冻结留档
+      DATA[name] = Promise.all([DATA[name], loadLive('pool.json')]).then(function (r) {
+        return (r[1] && r[1].rows && r[1].rows.length) ? r[1] : r[0];
+      });
+    } else if (name === 'events.json') {  // 公告事件：自建东财标题分类版，作为个股时间线的补充源
+      DATA[name] = Promise.all([DATA[name], loadLive('events.json')]).then(function (r) {
+        return (r[1] && r[1].ev) ? r[1] : r[0];
       });
     } else if (name === 'market.json') {   // 指数/摘要/涨跌家数：自建 indices+stats 实时重算；行业/外盘无源，标注留档
       DATA[name] = Promise.all([
@@ -500,7 +508,12 @@ function drawPool() {
   load('pool.json').then(function (P) {
     if (!P) { $('pool-meta').textContent = '持仓池数据暂不可用'; return; }
     var R = P.rows;
-    $('pool-upd').textContent = '行情 ' + (P.price_date || P.updated) + FROZEN_NOTE;
+    var livePool = !!(P._source && P._source.indexOf('东方财富') >= 0);
+    $('pool-upd').textContent = '行情 ' + (P.price_date || P.updated) + (livePool ? ' · 东财重算' : FROZEN_NOTE);
+    var sub = $('pool-sub');
+    if (sub) sub.textContent = livePool
+      ? '十大流通股东中的外资席位；估算成本=季末持仓市值/持股数（季末参考价，非真实建仓成本）；口径与原上游不同，仅作客观事实展示，不构成投资建议。'
+      : '（原上游已停更，仅作历史留档）';
     // 报告期只列季报；回购公告附带的快照日期很多，合成一个"季报后的快照"
     var quarters = Array.from(new Set(R.filter(function (r) { return r.kind !== '快照'; }).map(function (r) { return r.q; }))).sort().reverse();
     // 按钮放“最新一期”：新一期记录数到上一期的十分之一才换上来，没到之前排在“更多”第一个
@@ -1019,9 +1032,19 @@ var CUR = null;                        // 当前这只票的全部事实，给"�
 function showStock(code) {
   $('stock-empty').style.display = 'none';
   $('stock-body').style.display = '';
-  Promise.all([load('names.json'), load('tags.json'), load('s' + code.slice(-1) + '.json'), load('audit.json')]).then(function (r) {
+  Promise.all([load('names.json'), load('tags.json'), load('s' + code.slice(-1) + '.json'), load('audit.json'), load('events.json')]).then(function (r) {
     var sh = r[2] || {}, pick = function (k) { return (sh[k] && sh[k][code]) || null; };
     var t = pick('tags'), pool = pick('pool') || [], lhb = pick('lhb') || [], soe = pick('soe') || [], ev = pick('ev') || [], lift = pick('lift') || [];
+    var liveEv = r[4] && r[4].ev ? r[4].ev : null;
+    var liveEvAt = liveEv ? (r[4].updated || '') : '';
+    if (liveEv) {   // 东财公告重建版：同代码同标题去重，与冻结事件合并；进度判断以原文标题为准
+      var seen = {};
+      ev.forEach(function (e) { seen[e.date + '|' + e.title] = 1; });
+      (liveEv[code] || []).forEach(function (e) {
+        var k = e.date + '|' + e.title;
+        if (!seen[k]) { seen[k] = 1; ev.push({ date: e.date, kind: e.kind, grade: e.grade, stop: e.stop, title: e.title, src: '东财' }); }
+      });
+    }
     // 个股页标签来自 s{code}.json 分片；把自建量价标签也叠上来（同名以自建为准）
     if (LIVE_TAGS[code]) {
       var lv = LIVE_TAGS[code];
@@ -1100,7 +1123,9 @@ function showStock(code) {
     pool.forEach(function (e) { tl.push({ d: e.notice || e.q, ic: 'globe', k: '外资通道', x: e.holder + ' ' + e.chg + '（' + e.q + ' ' + e.kind + '，第 ' + e.rank + ' 名，占流通 ' + e.ratio + '%，估算成本 ' + e.cost + '，现价偏离 ' + pct(e.dev) + '）' }); });
     soe.forEach(function (e) { tl.push({ d: e.q, ic: 'bank', k: '国资', x: e.holder + ' ' + e.chg + '（' + e.q + '，第 ' + e.rank + ' 名，占流通 ' + e.ratio + '%）' }); });
     tl.sort(function (a, b) { return b.d.localeCompare(a.d); });
-    $('stock-tl-meta').textContent = '事件数据 ' + (sh.updated || '') + FROZEN_NOTE;
+    $('stock-tl-meta').textContent = liveEv
+      ? '公告 ' + liveEvAt + '（东财标题分类）＋ 事件留档 ' + (sh.updated || '')
+      : '事件数据 ' + (sh.updated || '') + FROZEN_NOTE;
     var TL_SHOW = 8;                           // 默认只显示最近 8 条，其余点按钮展开
     var drawTl = function (n) {
     $('stock-tl').innerHTML = tl.length ? tl.slice(0, n).map(function (e) {
@@ -1151,7 +1176,7 @@ $('copy-ai-btn').addEventListener('click', function () {
   var c = CUR, L = ['【Signal 公开事实包】请只根据下面的公开事实做独立研究，不要给买卖建议。',
     '标的：' + c.name + '（' + c.code + '），事件数据日期 ' + (c.updated || '') + '（原上游已停更，仅作历史留档）'];
   if (c.px) L.push('股价：' + c.px.p.toFixed(2) + '，当日 ' + pct(c.px.chg) + '（' + c.px.at + '）');
-  if (c.t) L.push('线索标签：' + c.t.tags.map(function (x) { return x + '（' + (c.t.why[x] || '') + '）'; }).join('；'));
+  if (c.t) L.push('线索标签：' + c.t.tags.map(function (x) { return x + '（' + (c.t.why[x] || '') + '）'; }).join('；') + '（标签为历史留档，公告为东财标题分类，仅供核对原文）');
   if (c.au) L.push('审核状态：' + c.au.ex + ' ' + c.au.st + '，更新 ' + c.au.updt + (c.au.acpt ? '，受理 ' + c.au.acpt : ''));
   c.pool.forEach(function (e) { L.push('外资：' + e.q + ' ' + e.holder + ' ' + e.chg + '，第' + e.rank + '名，占流通' + e.ratio + '%，估算成本' + e.cost + '（估算值，季报滞后）'); });
   c.soe.forEach(function (e) { L.push('国资：' + e.q + ' ' + e.holder + ' ' + e.chg + '，占流通' + e.ratio + '%'); });
