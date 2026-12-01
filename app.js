@@ -993,9 +993,11 @@ function drawBoards() {
         var histTxt = days >= 20 ? ('历史 ' + days + ' 天')
           : days ? ('历史仅 ' + days + ' 天，5/10/20 日涨跌攒够才显示')
             : '还没有快照历史';
-        var limTxt = LM && LM.zt_total
+        // 涨停池日期必须与行情日一致，否则宁可说"没取到"，也不拿昨天的涨停冒充今天
+        var limOk = H && H.limits_date && H.updated && H.limits_date === H.updated;
+        var limTxt = (limOk && LM && LM.zt_total)
           ? ' · 今日涨停 <strong>' + LM.zt_total + '</strong> 家（最高 ' + (LM.max_lbc || 1) + ' 连板）'
-          : '';
+          : ' · 今日涨停数据未取到';
         $('boards-meta').innerHTML = '共 <strong>' + rows.length + '</strong> 个板块' + covTxt + limTxt +
           ' · 涨跌＝成分股当日<strong>简单平均</strong>，不加权 · ' + histTxt + ' · ' + BD_SORT[BD.sort];
         $('boards-chips').innerHTML = Object.keys(BD_SORT).map(function (k) {
