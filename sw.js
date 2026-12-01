@@ -1,11 +1,12 @@
 /* Signal 站点 Service Worker
  * 目标只有两个：① 手机上「添加到主屏幕」后秒开；② 断网/弱网时还能看到上一次的数据。
  * 策略：
- *   - 页面骨架（html/js/css/manifest/icon）：缓存优先 + 后台更新
+ *   - 页面骨架（html/manifest/icon）：缓存优先 + 后台更新（秒开）
+ *   - app.js / style.css：网络优先（逻辑与样式必须最新），失败才回退缓存
  *   - 行情 JSON：网络优先（保证新鲜），网络失败才回退到上次缓存
  * 不做的事：不改写任何数据、不碰 /sub/（节点订阅），不拦截非 GET。
  */
-const VERSION = 'v1';
+const VERSION = 'v2';   // 2026-12-01：bump 触发 activate 清掉 v1 的旧 shell/data 缓存
 const SHELL = 'sig-shell-' + VERSION;
 const DATA = 'sig-data-' + VERSION;
 const SHELL_FILES = ['./', 'index.html', 'live.html', 'status.html', 'app.js', 'style.css', 'manifest.json'];
@@ -29,6 +30,10 @@ self.addEventListener('activate', (e) => {
 function isData(url) {
   return url.pathname.endsWith('.json') && !url.pathname.includes('/sub/');
 }
+// 逻辑与样式必须最新：走网络优先，网络失败才回退缓存（cacheFirst 会把 cache-bust 参数忽略掉）
+function isLiveCode(url) {
+  return /\/(app\.js|style\.css)$/.test(url.pathname);
+}
 
 async function networkFirst(req) {
   const cache = await caches.open(DATA);
@@ -40,7 +45,8 @@ async function networkFirst(req) {
     if (resp && resp.ok) cache.put(req, resp.clone());
     return resp;
   } catch (err) {
-    const hit = await cache.match(req);
+    // 代码文件先查 DATA，再查 SHELL（install 时预缓存的 app.js/style.css 在那里）
+    const hit = await cache.match(req) || await (await caches.open(SHELL)).match(req, { ignoreSearch: true });
     if (hit) {
       const h = new Headers(hit.headers);
       h.set('X-From-Cache', '1');            // 页面据此显示「离线数据」
@@ -76,7 +82,7 @@ self.addEventListener('fetch', (e) => {
   let url;
   try { url = new URL(req.url); } catch (_) { return; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
-  if (isData(url)) { e.respondWith(networkFirst(req)); return; }
+  if (isData(url) || isLiveCode(url)) { e.respondWith(networkFirst(req)); return; }
   if (req.mode === 'navigate' || SHELL_FILES.some((f) => url.pathname.endsWith(f.replace('./', '/')))) {
     e.respondWith(cacheFirst(req));
   }
