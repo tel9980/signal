@@ -155,13 +155,30 @@ function load(name) {               // 同一个文件只取一次；失败返�
       DATA[name] = Promise.all([DATA[name], loadLive('quant-tags.json')]).then(function (r) {
         return mergedTags(r[0]);
       });
-    } else if (name === 'market.json') {   // 指数：只换 indices（顺带修掉北证50「距高点」那个错值），其余字段照旧
-      DATA[name] = Promise.all([DATA[name], loadLive('indices.json')]).then(function (r) {
-        var local = r[0], live = r[1];
-        if (!local || !live || !live.items || !live.items.length) return local;
-        return Object.assign({}, local, {
-          indices: live.items.map(function (i) { return { name: i.name, chg: i.chg, from_high: i.from_high }; })
-        });
+    } else if (name === 'market.json') {   // 指数/摘要/涨跌家数：自建 indices+stats 实时重算；行业/外盘无源，标注留档
+      DATA[name] = Promise.all([
+        DATA[name],
+        loadLive('indices.json'),
+        fetchAny(LIVE_MIRRORS.map(function (b) { return b + 'stats.json'; }), 8000).catch(function () { return null; })
+      ]).then(function (r) {
+        var local = r[0], live = r[1], st = r[2];
+        if (!local) return local;
+        var out = Object.assign({}, local);
+        if (live && live.items && live.items.length) {
+          out.indices = live.items.map(function (i) { return { name: i.name, chg: i.chg, from_high: i.from_high }; });
+        }
+        if (st && st.at && typeof st.up === 'number') {
+          // 摘要只用客观数值（指数涨跌 + 涨跌家数），不含任何买卖判断
+          var idx = (out.indices || []).map(function (i) { return i.name + ' ' + pct(i.chg); }).join('、');
+          out.summary = (idx ? idx + '；' : '') +
+            '全市场上涨 ' + st.up + ' 只、下跌 ' + st.down + ' 只、平盘 ' + st.flat + ' 只，平均 ' + pct(st.avg_chg) + '。';
+          out.updated = st.at;
+          out.breadth_live = { up: st.up, down: st.down, flat: st.flat, avg_chg: st.avg_chg, at: st.at };
+          out.live = true;
+        } else {
+          out.summary = '（历史留档）' + (out.summary || '');
+        }
+        return out;
       });
     }
   }
@@ -693,15 +710,16 @@ load('market.json').then(function (M) {
       '<span class="num t-ink2">' + pct(x.from_high) + '</span></div><div class="drawdown-bar"><div class="drawdown-fill" style="width:' + Math.max(0, 100 + x.from_high) + '%;"></div></div></div>';
   };
   var sec = function (list) { return list.map(function (x) { return '<div class="sector-item"><span>' + esc(x.name) + '</span><span class="num ' + tone(x.chg) + '">' + pct(x.chg) + '</span></div>'; }).join(''); };
-  var b = M.breadth;
+  var b = M.breadth, bl = M.breadth_live;
   $('market-box').innerHTML = '<div class="market-bento">' +
-    '<div class="bento-summary"><span>' + esc(M.summary) + '</span><span class="sec-meta">更新于 ' + esc(M.updated) + '</span></div>' +
+    '<div class="bento-summary"><span>' + esc(M.summary) + '</span><span class="sec-meta">更新于 ' + esc(M.updated) + (M.live ? ' · 指数/涨跌家数实时' : ' · 历史留档') + '</span></div>' +
     '<div class="card"><div style="display:flex; justify-content:space-between; font-size:0.78rem; color:var(--ink-3); margin-bottom:8px;"><span>主要指数 / 今日</span><span>离近一年高点</span></div>' +
       M.indices.map(row).join('') +
-      (b ? '<div style="font-size:0.78rem; color:var(--ink-2); margin-top:10px; padding-top:8px; border-top:1px solid var(--line);">抽样 ' + b.sample + ' 只：低于 924 前 <b class="num">' + b.below_924 + '%</b>，从今年高点跌一半以上 <b class="num">' + b.down_half + '%</b></div>' : '') + '</div>' +
-    '<div class="card"><div class="sector-cols"><div><div style="font-size:0.76rem; color:var(--ink-3); margin-bottom:6px; border-bottom:1px solid var(--line); padding-bottom:4px;">今日领涨行业</div>' + sec(M.sectors.up) +
-      '</div><div><div style="font-size:0.76rem; color:var(--ink-3); margin-bottom:6px; border-bottom:1px solid var(--line); padding-bottom:4px;">今日领跌行业</div>' + sec(M.sectors.down) + '</div></div></div>' +
-    '<div class="card"><div style="font-size:0.78rem; color:var(--ink-3); margin-bottom:8px;">外盘参考</div>' + M.overseas.map(function (x) {
+      (bl ? '<div style="font-size:0.78rem; color:var(--ink-2); margin-top:10px; padding-top:8px; border-top:1px solid var(--line);">全市场 <b class="num">' + bl.up + '</b> 涨 / <b class="num">' + bl.down + '</b> 跌 / ' + bl.flat + ' 平 · 平均 <b class="num">' + pct(bl.avg_chg) + '</b></div>'
+         : (b ? '<div style="font-size:0.78rem; color:var(--ink-2); margin-top:10px; padding-top:8px; border-top:1px solid var(--line);">（历史留档）抽样 ' + b.sample + ' 只：低于 924 前 <b class="num">' + b.below_924 + '%</b>，从今年高点跌一半以上 <b class="num">' + b.down_half + '%</b></div>' : '')) + '</div>' +
+    '<div class="card"><div style="font-size:0.76rem; color:var(--ink-3); margin-bottom:6px; border-bottom:1px solid var(--line); padding-bottom:4px;">今日领涨行业 · 历史留档</div>' + sec(M.sectors.up) +
+      '<div style="font-size:0.76rem; color:var(--ink-3); margin:8px 0 6px; border-bottom:1px solid var(--line); padding-bottom:4px;">今日领跌行业 · 历史留档</div>' + sec(M.sectors.down) + '</div>' +
+    '<div class="card"><div style="font-size:0.78rem; color:var(--ink-3); margin-bottom:8px;">外盘参考 · 历史留档</div>' + M.overseas.map(function (x) {
       return '<div class="index-row" style="display:flex; justify-content:space-between; align-items:center;"><div><strong>' + esc(x.name) + '</strong> <span class="fact-tag" style="margin-left:4px;">' + esc(x.when) + '</span></div><span class="num ' + tone(x.chg) + '">' + pct(x.chg) + '</span></div>';
     }).join('') + '</div></div>';
 });
