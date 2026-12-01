@@ -298,7 +298,8 @@ function lastTradingDay() {          // 周末不算；工作日 19 点前，当
 // 已注销上游的四个分析页（持仓池/龙虎榜/研究榜/题材）永久冻结，
 // 统一在"更新于"后标注，避免用户误以为数据卡住了。
 var FROZEN_NOTE = ' · 已停更（历史留档）';
-function isLiveSrc(x) { return !!(x && x._source && x._source.indexOf('自建') >= 0); }   // 自建管线重算的数据，不用「已停更」
+// 自建管线重算的数据：_source 里带「自建」或「东方财富」（各导出脚本的措辞不同），不用「已停更」
+function isLiveSrc(x) { return !!(x && x._source && /自建|东方财富/.test(String(x._source))); }
 // 页头新鲜度取自自建管线 stats.json（真实数据源）。
 // 注意：data/status.json 来自已停更的上游 zentaox/signal，日期冻结在 2026-11-24，
 // 不能再拿它判断新鲜度，否则会误报「数据过期」；它只留作 pool/stocks 静态计数。
