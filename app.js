@@ -26,7 +26,7 @@ var LIVE_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/tel9980/signal-data@main/out/',
   'https://gcore.jsdelivr.net/gh/tel9980/signal-data@main/out/'
 ];
-var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json', 'boards.json': 'boards.json', 'board-hist.json': 'board-hist.json', 'limits.json': 'limits.json', 'reports.json': 'reports.json' };
+var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json', 'boards.json': 'boards.json', 'board-hist.json': 'board-hist.json', 'limits.json': 'limits.json', 'reports.json': 'reports.json', 'theme-tide.json': 'theme-tide.json' };
 // 排雷底稿按代码末位分 10 片，自建管线每天重算（东方财富财报 + 中登质押）
 for (var _ri = 0; _ri < 10; _ri++) LIVE_FILES['risk' + _ri + '.json'] = 'risk' + _ri + '.json';
 // 盘中快照（交易日每 10 分钟刷新，独立分支，只含现价与指数，2 分钟缓存）
@@ -184,6 +184,10 @@ function load(name) {               // 同一个文件只取一次；失败返�
     } else if (name === 'limits.json') {   // 当日涨停/跌停池：自建导出，本地没有留档
       DATA[name] = Promise.all([DATA[name], loadLive('limits.json')]).then(function (r) {
         return (r[1] && r[1].date) ? r[1] : r[0];
+      });
+    } else if (name === 'theme-tide.json') {  // 题材行情指标：每天重算，优先实时，取不到用本地兜底
+      DATA[name] = Promise.all([DATA[name], loadLive('theme-tide.json')]).then(function (r) {
+        return (r[1] && r[1].tide) ? r[1] : r[0];
       });
     } else if (name === 'reports.json') {   // 券商研报汇总：自建导出（东财研报公开接口），本地没有留档
       DATA[name] = Promise.all([DATA[name], loadLive('reports.json')]).then(function (r) {
@@ -863,14 +867,28 @@ function drawResearch() {
 // 一次只看一个环节（默认第一个），可按外资通道筛；手机上三个按钮点开从底部弹出（11-04 用户提：原来一百多张卡片摞在一起要一直往下滑）
 var TH = { name: null, seg: '', holder: '全部', limit: 25 };
 function drawTheme(name) {
-  load('themes.json').then(function (T) {
+  Promise.all([load('themes.json'), load('theme-tide.json').catch(function () { return null; })]).then(function (res) {
+    var T = res[0], TD = res[1];
     ready('theme', !!T); if (!T) { $('theme-upd').textContent = '建设中'; return; }
     var th = T.themes.filter(function (x) { return x.name === name; })[0] || T.themes[0];
     if (TH.name !== th.name) { TH.name = th.name; TH.seg = th.segments[0].name; TH.holder = '全部'; TH.limit = 25; }
     var redraw = function () { TH.limit = 25; drawTheme(th.name); };
     $('theme-title').textContent = th.name;
     $('theme-sub').textContent = th.intro;
-    $('theme-upd').textContent = '更新于 ' + T.updated + FROZEN_NOTE;
+    // 两行分开写：名单与角色是人工整理、冻结在 T.updated；潮水与板块是每天重算的
+    var tideAt = TD && TD.updated ? TD.updated : '';
+    $('theme-upd').textContent = '名单与角色 ' + T.updated + '（人工整理，不再更新）' +
+      (tideAt ? ' · 行情指标 ' + tideAt : '');
+    var bd = TD && TD.boards && TD.boards[th.name];
+    var live = $('theme-live');
+    if (bd) {
+      live.style.display = '';
+      live.innerHTML = '东财「' + esc(bd.name) + '」板块 ' + bd.n + ' 只 · 今日 ' + pct(bd.avg) +
+        '（涨 <b>' + bd.up + '</b> / 跌 <b>' + bd.dn + '</b>' + (bd.lim == null ? '' : ' · 涨停 <b>' + bd.lim + '</b> 家') + '）' +
+        (bd.r5 == null ? ' · 5/20 日涨跌攒够才显示' : ' · 5日 ' + pct(bd.r5) + (bd.r20 == null ? '' : ' · 20日 ' + pct(bd.r20)));
+    } else {
+      live.style.display = 'none';
+    }
     var nOf = function (t) { var u = {}; t.segments.forEach(function (g) { g.items.forEach(function (x) { u[x.code] = 1; }); }); return Object.keys(u).length; };   // 跨环节重复的只算一次
     $('theme-pick').innerHTML = T.themes.map(function (x) {
       return '<a class="cell-btn' + (x === th ? ' active' : '') + '" href="#theme/' + encodeURIComponent(x.name) + '"><span>' + esc(x.name) + '</span><span class="cnt">' + nOf(x) + '</span></a>';
@@ -889,6 +907,8 @@ function drawTheme(name) {
       chip('holder', TH.holder !== '全部', TH.holder === '全部' ? '全部通道' : esc(TH.holder) + ' <span class="cnt">' + hc[TH.holder] + '</span>');
     $('theme-chips').querySelectorAll('.fchip').forEach(function (b) { b.onclick = function () { openSheet('theme-filter', b.getAttribute('data-g')); }; });
 
+    // 潮水：有实时重算就用实时（量能/离高点/近5日涨停），没有就退回冻结的那份
+    var tideOf = function (x) { return (TD && TD.tide && TD.tide[x.code]) || x.tide; };
     var isNew = function (d) { return d && (Date.parse(T.updated) - Date.parse(d)) / 864e5 <= 30; };
     var ev = function (e) { var u = safeUrl(e.url); return '<div class="quote">“' + esc(e.quote) + '”' + (u ? '<a href="' + u + '" target="_blank" rel="noopener">' + esc(e.date) + ' ' + esc(e.title) + ' ↗</a>' : '<span class="t-muted" style="font-size:0.74rem; margin-left:4px;">' + esc(e.date) + ' ' + esc(e.title) + '</span>') + '</div>'; };
     var chs = function (x) { return (x.holders || []).map(function (h) { return '<span class="ch-tag' + (h.new ? ' new' : '') + '">' + esc(h.h) + (h.new ? ' 新进' : '') + '</span>'; }).join(''); };
@@ -902,11 +922,11 @@ function drawTheme(name) {
       return '<div class="theme-seg"><div class="sec-head"><h2 class="sec-title">' + esc(g.name) + '</h2><span class="sec-meta">' + (TH.holder === '全部' ? cut : list.length + ' 家') + '</span></div>' +
         '<div class="pool-table-wrap"><table class="data-table"><thead><tr><th>代码 / 名称</th><th>角色</th><th>进度</th><th>公告原文</th><th>潮水</th></tr></thead><tbody>' +
         rows.map(function (x) {
-          return '<tr><td style="white-space:nowrap;">' + stockLink(x.code, x.name) + (isNew(x.first_seen) ? '<span class="new-dot">新</span>' : '') + '<div>' + chs(x) + '</div></td><td>' + esc(x.role) + '</td><td><span class="fact-tag">' + esc(x.stage) + '</span></td><td>' + ev(x.evidence) + '</td><td>' + tideHtml(x.tide) + '</td></tr>';
+          return '<tr><td style="white-space:nowrap;">' + stockLink(x.code, x.name) + (isNew(x.first_seen) ? '<span class="new-dot">新</span>' : '') + '<div>' + chs(x) + '</div></td><td>' + esc(x.role) + '</td><td><span class="fact-tag">' + esc(x.stage) + '</span></td><td>' + ev(x.evidence) + '</td><td>' + tideHtml(tideOf(x)) + '</td></tr>';
         }).join('') + '</tbody></table></div><div class="pool-mobile-cards">' +
         rows.map(function (x) {
           return '<div class="card"><div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:6px;"><div>' + stockLink(x.code, x.name) + (isNew(x.first_seen) ? '<span class="new-dot">新</span>' : '') + '</div>' +
-            '<span class="fact-tag">' + esc(x.role) + ' · ' + esc(x.stage) + '</span></div>' + (chs(x) ? '<div style="margin-bottom:6px;">' + chs(x) + '</div>' : '') + ev(x.evidence) + '<div style="margin-top:8px;">' + tideHtml(x.tide) + '</div></div>';
+            '<span class="fact-tag">' + esc(x.role) + ' · ' + esc(x.stage) + '</span></div>' + (chs(x) ? '<div style="margin-bottom:6px;">' + chs(x) + '</div>' : '') + ev(x.evidence) + '<div style="margin-top:8px;">' + tideHtml(tideOf(x)) + '</div></div>';
         }).join('') + '</div></div>';
     }).join('');
     $('theme-meta').innerHTML = '共 <strong>' + Object.keys(uniq).length + '</strong> 家' + (TH.holder !== '全部' ? '有' + esc(TH.holder) : '');
