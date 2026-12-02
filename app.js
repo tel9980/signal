@@ -931,7 +931,7 @@ function drawTheme(name) {
       return '<div class="theme-seg"><div class="sec-head"><h2 class="sec-title">' + esc(g.name) + '</h2><span class="sec-meta">' + (TH.holder === '全部' ? cut : list.length + ' 家') + '</span></div>' +
         '<div class="pool-table-wrap"><table class="data-table"><thead><tr><th>代码 / 名称</th><th>' + (auto ? '命中关键词' : '角色') + '</th>' + (auto ? '' : '<th>进度</th>') + '<th>公告原文</th><th>潮水</th></tr></thead><tbody>' +
         rows.map(function (x) {
-          return '<tr><td style="white-space:nowrap;">' + stockLink(x.code, x.name) + (isNew(x.first_seen) ? '<span class="new-dot">新</span>' : '') + '<div>' + chs(x) + '</div></td><td>' + esc(x.role) + '</td><td><span class="fact-tag">' + esc(x.stage) + '</span></td><td>' + ev(x.evidence) + '</td><td>' + tideHtml(tideOf(x)) + '</td></tr>';
+          return '<tr><td style="white-space:nowrap;">' + stockLink(x.code, x.name) + (isNew(x.first_seen) ? '<span class="new-dot">新</span>' : '') + '<div>' + chs(x) + '</div></td><td>' + esc(x.role) + '</td>' + (auto ? '' : '<td><span class="fact-tag">' + esc(x.stage) + '</span></td>') + '<td>' + ev(x.evidence) + '</td><td>' + tideHtml(tideOf(x)) + '</td></tr>';
         }).join('') + '</tbody></table></div><div class="pool-mobile-cards">' +
         rows.map(function (x) {
           return '<div class="card"><div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:6px;"><div>' + stockLink(x.code, x.name) + (isNew(x.first_seen) ? '<span class="new-dot">新</span>' : '') + '</div>' +
