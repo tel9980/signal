@@ -26,7 +26,7 @@ var LIVE_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/tel9980/signal-data@main/out/',
   'https://gcore.jsdelivr.net/gh/tel9980/signal-data@main/out/'
 ];
-var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json', 'boards.json': 'boards.json', 'board-hist.json': 'board-hist.json', 'limits.json': 'limits.json', 'reports.json': 'reports.json', 'theme-tide.json': 'theme-tide.json' };
+var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json', 'boards.json': 'boards.json', 'board-hist.json': 'board-hist.json', 'limits.json': 'limits.json', 'reports.json': 'reports.json', 'theme-tide.json': 'theme-tide.json', 'themes-auto.json': 'themes-auto.json' };
 // 排雷底稿按代码末位分 10 片，自建管线每天重算（东方财富财报 + 中登质押）
 for (var _ri = 0; _ri < 10; _ri++) LIVE_FILES['risk' + _ri + '.json'] = 'risk' + _ri + '.json';
 // 盘中快照（交易日每 10 分钟刷新，独立分支，只含现价与指数，2 分钟缓存）
@@ -188,6 +188,10 @@ function load(name) {               // 同一个文件只取一次；失败返�
     } else if (name === 'theme-tide.json') {  // 题材行情指标：每天重算，优先实时，取不到用本地兜底
       DATA[name] = Promise.all([DATA[name], loadLive('theme-tide.json')]).then(function (r) {
         return (r[1] && r[1].tide) ? r[1] : r[0];
+      });
+    } else if (name === 'themes-auto.json') {   // 题材名单：程序扫巨潮公告正文自动重建，本地没有留档
+      DATA[name] = Promise.all([DATA[name], loadLive('themes-auto.json')]).then(function (r) {
+        return (r[1] && r[1].themes && r[1].themes.length) ? r[1] : r[0];
       });
     } else if (name === 'reports.json') {   // 券商研报汇总：自建导出（东财研报公开接口），本地没有留档
       DATA[name] = Promise.all([DATA[name], loadLive('reports.json')]).then(function (r) {
@@ -867,8 +871,11 @@ function drawResearch() {
 // 一次只看一个环节（默认第一个），可按外资通道筛；手机上三个按钮点开从底部弹出（11-04 用户提：原来一百多张卡片摞在一起要一直往下滑）
 var TH = { name: null, seg: '', holder: '全部', limit: 25 };
 function drawTheme(name) {
-  Promise.all([load('themes.json'), load('theme-tide.json').catch(function () { return null; })]).then(function (res) {
-    var T = res[0], TD = res[1];
+  Promise.all([load('themes.json'), load('theme-tide.json').catch(function () { return null; }),
+               load('themes-auto.json').catch(function () { return null; })]).then(function (res) {
+    var T = res[0], TD = res[1], TA = res[2];
+    if (TA && TA.themes && TA.themes.length) T = TA;   // 程序扫公告自动重建的名单优先；取不到退回人工留档
+    var auto = !!(T && T.mode === 'auto');
     ready('theme', !!T); if (!T) { $('theme-upd').textContent = '建设中'; return; }
     var th = T.themes.filter(function (x) { return x.name === name; })[0] || T.themes[0];
     if (TH.name !== th.name) { TH.name = th.name; TH.seg = th.segments[0].name; TH.holder = '全部'; TH.limit = 25; }
@@ -877,7 +884,9 @@ function drawTheme(name) {
     $('theme-sub').textContent = th.intro;
     // 两行分开写：名单与角色是人工整理、冻结在 T.updated；潮水与板块是每天重算的
     var tideAt = TD && TD.updated ? TD.updated : '';
-    $('theme-upd').textContent = '名单与角色 ' + T.updated + '（人工整理，不再更新）' +
+    $('theme-upd').textContent = (auto
+      ? '名单 公告扫描 ' + T.updated + '（近 ' + (T.window_days || 365) + ' 天公告正文，每天重算）'
+      : '名单与角色 ' + T.updated + '（人工整理，不再更新）') +
       (tideAt ? ' · 行情指标 ' + tideAt : '');
     var bd = TD && TD.boards && TD.boards[th.name];
     var live = $('theme-live');
@@ -920,13 +929,13 @@ function drawTheme(name) {
       if (!rows.length) return '';
       var cut = g.total > g.items.length ? '共 ' + g.total + ' 家，列进度最靠前的 ' + g.items.length + ' 家' : g.items.length + ' 家';
       return '<div class="theme-seg"><div class="sec-head"><h2 class="sec-title">' + esc(g.name) + '</h2><span class="sec-meta">' + (TH.holder === '全部' ? cut : list.length + ' 家') + '</span></div>' +
-        '<div class="pool-table-wrap"><table class="data-table"><thead><tr><th>代码 / 名称</th><th>角色</th><th>进度</th><th>公告原文</th><th>潮水</th></tr></thead><tbody>' +
+        '<div class="pool-table-wrap"><table class="data-table"><thead><tr><th>代码 / 名称</th><th>' + (auto ? '命中关键词' : '角色') + '</th>' + (auto ? '' : '<th>进度</th>') + '<th>公告原文</th><th>潮水</th></tr></thead><tbody>' +
         rows.map(function (x) {
           return '<tr><td style="white-space:nowrap;">' + stockLink(x.code, x.name) + (isNew(x.first_seen) ? '<span class="new-dot">新</span>' : '') + '<div>' + chs(x) + '</div></td><td>' + esc(x.role) + '</td><td><span class="fact-tag">' + esc(x.stage) + '</span></td><td>' + ev(x.evidence) + '</td><td>' + tideHtml(tideOf(x)) + '</td></tr>';
         }).join('') + '</tbody></table></div><div class="pool-mobile-cards">' +
         rows.map(function (x) {
           return '<div class="card"><div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:6px;"><div>' + stockLink(x.code, x.name) + (isNew(x.first_seen) ? '<span class="new-dot">新</span>' : '') + '</div>' +
-            '<span class="fact-tag">' + esc(x.role) + ' · ' + esc(x.stage) + '</span></div>' + (chs(x) ? '<div style="margin-bottom:6px;">' + chs(x) + '</div>' : '') + ev(x.evidence) + '<div style="margin-top:8px;">' + tideHtml(tideOf(x)) + '</div></div>';
+            '<span class="fact-tag">' + esc(x.role) + (auto ? '' : ' · ' + esc(x.stage)) + '</span></div>' + (chs(x) ? '<div style="margin-bottom:6px;">' + chs(x) + '</div>' : '') + ev(x.evidence) + '<div style="margin-top:8px;">' + tideHtml(tideOf(x)) + '</div></div>';
         }).join('') + '</div></div>';
     }).join('');
     $('theme-meta').innerHTML = '共 <strong>' + Object.keys(uniq).length + '</strong> 家' + (TH.holder !== '全部' ? '有' + esc(TH.holder) : '');
