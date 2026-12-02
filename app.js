@@ -897,6 +897,7 @@ function drawTheme(name) {
         (bd.r5 == null ? ' · 5/20 日涨跌攒够才显示' : ' · 5日 ' + pct(bd.r5) + (bd.r20 == null ? '' : ' · 20日 ' + pct(bd.r20)));
     } else {
       live.style.display = 'none';
+      live.innerHTML = '';          // 换题材时把上一条板块统计清掉，免得残留
     }
     var nOf = function (t) { var u = {}; t.segments.forEach(function (g) { g.items.forEach(function (x) { u[x.code] = 1; }); }); return Object.keys(u).length; };   // 跨环节重复的只算一次
     $('theme-pick').innerHTML = T.themes.map(function (x) {
