@@ -1114,7 +1114,9 @@ function drawLedger() {
     var f = function (k, v, n) { return '<div class="lf lf-' + n + '"><div class="field-label">' + k + '</div><div>' + v + '</div></div>'; };
     $('ledger-list').innerHTML = list.map(function (e) {
       return '<article class="card ledger-card' + (LG_CLS[e.result] || '') + '"><div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
-        '<div>' + stockLink(e.code, e.name) + '</div><div style="display:flex; gap:6px; flex-wrap:wrap;"><span class="fact-tag">到期 <span class="num">' + esc(e.due) + '</span></span><span class="fact-tag">' + esc(e.result) + '</span></div></div>' +
+        '<div>' + stockLink(e.code, e.name) + '</div><div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+        (/^\d{6}$/.test(e.code) ? '<a class="fact-tag" href="kline.html?code=' + e.code + '" target="_blank" rel="noopener" title="看日 K 线">K线 ↗</a>' : '') +
+        '<span class="fact-tag">到期 <span class="num">' + esc(e.due) + '</span></span><span class="fact-tag">' + esc(e.result) + '</span></div></div>' +
         '<div class="ledger-grid">' + f('1. 进入视野', '<span class="num">' + esc(e.found) + '（' + e.price_found + ' 元）</span>', 1) +
         f('2. 触发事实', esc(e.trigger) + ' <span class="t-muted">［' + esc(e.source) + '］</span>', 2) + f('3. 在等节点', esc(e.waiting), 3) +
         f('4. 怎样算看错', esc(e.falsify), 4) + f('5. 后来怎样', e.later ? esc(e.later) : '<span class="t-muted">跟踪中</span>', 5) + '</div></article>';
