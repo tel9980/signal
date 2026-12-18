@@ -26,7 +26,7 @@ var LIVE_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/tel9980/signal-data@main/out/',
   'https://gcore.jsdelivr.net/gh/tel9980/signal-data@main/out/'
 ];
-var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json', 'boards.json': 'boards.json', 'board-hist.json': 'board-hist.json', 'limits.json': 'limits.json', 'reports.json': 'reports.json', 'theme-tide.json': 'theme-tide.json', 'themes-auto.json': 'themes-auto.json' };
+var LIVE_FILES = { 'px.json': 'px.json', 'indices.json': 'indices.json', 'quant-tags.json': 'quant-tags.json', 'seats.json': 'seats.json', 'pool.json': 'pool.json', 'events.json': 'events.json', 'research.json': 'research.json', 'boards.json': 'boards.json', 'board-hist.json': 'board-hist.json', 'limits.json': 'limits.json', 'ths-extra.json': 'ths-extra.json', 'reports.json': 'reports.json', 'theme-tide.json': 'theme-tide.json', 'themes-auto.json': 'themes-auto.json' };
 // 排雷底稿按代码末位分 10 片，自建管线每天重算（东方财富财报 + 中登质押）
 for (var _ri = 0; _ri < 10; _ri++) LIVE_FILES['risk' + _ri + '.json'] = 'risk' + _ri + '.json';
 // 盘中快照（交易日每 10 分钟刷新，独立分支，只含现价与指数，2 分钟缓存）
@@ -184,6 +184,10 @@ function load(name) {               // 同一个文件只取一次；失败返�
     } else if (name === 'limits.json') {   // 当日涨停/跌停池：自建导出，本地没有留档
       DATA[name] = Promise.all([DATA[name], loadLive('limits.json')]).then(function (r) {
         return (r[1] && r[1].date) ? r[1] : r[0];
+      });
+    } else if (name === 'ths-extra.json') {   // 同花顺盘面增强：本地没有留档，取不到就是没有
+      DATA[name] = Promise.all([DATA[name], loadLive('ths-extra.json')]).then(function (r) {
+        return (r[1] && r[1].ladder && r[1].ladder.days) ? r[1] : r[0];
       });
     } else if (name === 'theme-tide.json') {  // 题材行情指标：每天重算，优先实时，取不到用本地兜底
       DATA[name] = Promise.all([DATA[name], loadLive('theme-tide.json')]).then(function (r) {
@@ -821,6 +825,34 @@ load('market.json').then(function (M) {
     '<div class="card"><div style="font-size:0.78rem; color:var(--ink-3); margin-bottom:8px;">外盘参考 · 历史留档</div>' + M.overseas.map(function (x) {
       return '<div class="index-row" style="display:flex; justify-content:space-between; align-items:center;"><div><strong>' + esc(x.name) + '</strong> <span class="fact-tag" style="margin-left:4px;">' + esc(x.when) + '</span></div><span class="num ' + tone(x.chg) + '">' + pct(x.chg) + '</span></div>';
     }).join('') + '</div></div>';
+});
+// 同花顺盘面增强：封板率/炸板池/连板天梯。只陈列客观数字，口径与东财涨停池不同，不混算。
+load('ths-extra.json').then(function (THX) {
+  if (!THX || !THX.ladder || !THX.ladder.days || !THX.ladder.days.length) return;
+  var card = $('ths-extra-box');
+  if (!card) return;
+  var n = function (x) { return x == null ? '—' : x; };
+  var pct0 = function (x) { return x == null ? '—' : (x * 100).toFixed(1) + '%'; };
+  var pb = (THX.page_boards || []).map(function (x) {
+    var label = { one: '首板', two: '二板', three: '三板', four: '四板', five_plus: '五板以上' }[x.board_level] || x.board_level;
+    return '<span class="fact-tag">' + label + ' ' + n(x.stock_count) + ' 家' + (x.promotion_rate == null ? '' : ' · 晋级 ' + pct0(x.promotion_rate)) + '</span>';
+  }).join(' ');
+  var brk = (THX.break_pool || []).slice(0, 5).map(function (x) {
+    return '<span class="fact-tag">' + esc(x.name || '') + ' ' + esc(x.code || '') + ' · 开板 ' + n(x.open_times) + ' 次</span>';
+  }).join(' ');
+  var ld = THX.ladder.days[0], lb = ld.boards || {};
+  var ladder = [['二板','two_board'],['三板','three_board'],['四板','four_board'],['五板','five_board'],['六板','six_board'],['七板以上','seven_over']].map(function (kv) {
+    return '<span class="fact-tag">' + kv[0] + ' ' + (lb[kv[1]] || []).length + ' 家</span>';
+  }).join(' ');
+  card.style.display = '';
+  card.innerHTML = '<div class="sec-head"><h2 class="sec-title">盘面温度 <span class="voice-badge voice-machine">同花顺口径</span></h2><span class="sec-meta">' + esc(THX.updated || '') + '</span></div>' +
+    '<div style="font-size:0.86rem; margin-bottom:8px;">封板率 <b class="num">' + pct0(THX.seal_rate) + '</b> · 涨停 <b class="num">' + n(THX.limit_up) + '</b> 家 · 炸板 <b class="num">' + n(THX.open_count) + '</b> 家 · 触板 ' + n(THX.touched) + ' 家</div>' +
+    '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">' + pb + '</div>' +
+    '<div style="font-size:0.78rem; color:var(--ink-3); margin-bottom:5px;">炸板池前 5（共 ' + n(THX.break_total) + ' 只，按开板次数）</div>' +
+    '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">' + (brk || '<span class="t-muted">无</span>') + '</div>' +
+    '<div style="font-size:0.78rem; color:var(--ink-3); margin-bottom:5px;">' + esc(ld.date || '') + ' 连板梯队</div>' +
+    '<div style="display:flex; flex-wrap:wrap; gap:6px;">' + ladder + '</div>' +
+    '<p style="font-size:0.74rem; color:var(--ink-3); margin-top:8px;">同花顺金融数据 API 口径，与本站东财涨停池（limits.json）不同，不能相加。只陈列客观数字，不预测次日，不构成投资建议。</p>';
 });
 load('research.json').then(function (R) {
   if (!R) return;
