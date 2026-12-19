@@ -1310,6 +1310,11 @@ function showStock(code) {
     CUR = { code: code, name: name, t: t, pool: pool, lhb: lhb, soe: soe, ev: ev, lift: lift, au: au, updated: sh.updated };
     $('stock-title-name').textContent = name;
     $('stock-title-code').textContent = code;
+    var kl = $('stock-kline-link');
+    if (kl) {
+      kl.style.display = /^\d{6}$/.test(code) ? '' : 'none';
+      kl.href = 'kline.html?code=' + encodeURIComponent(code);
+    }
     $('stock-px').innerHTML = '';
     load('px.json').then(function (X) {
       var q = X && X.px[code];
